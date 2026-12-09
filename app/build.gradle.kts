@@ -68,6 +68,7 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all { test ->
+        test.maxHeapSize = "1536m"
         val cachedSdkDir = file("/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
         if (cachedSdkDir.exists()) {
           test.systemProperty("robolectric.offline", "true")
