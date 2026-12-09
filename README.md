@@ -1,11 +1,29 @@
-<div align="center">
+# Sypayy Studio
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Professional Android mobile video editor (`com.sypayy.studio`) built with Kotlin, Jetpack Compose, Material 3, AndroidX Media3 (ExoPlayer, Transformer, Effect), Room, DataStore, and optional Firebase AI Logic.
 
-  <h1>Built with AI Studio</h2>
+## GitHub Arkaly APK Taýýarlamak (GitHub Actions)
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+Bu taslama GitHub Actions bilen awtomatiki APK ýygnamaga taýýardyr (`.github/workflows/android-apk.yml`):
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+1. Kody täze GitHub repository-ä ýükläň (`git init`, `git add .`, `git commit`, `git push`).
+2. GitHub sahypasynda **Actions** bölümine giriň -> **Build Sypayy Studio APK** iş akymyny açyň (ýa-da **Run workflow** düwmesine basyň).
+3. Iş akymy tamamlanandan soň, **Artifacts** bölüminden **`sypayy-studio-debug-apk`** faýlyny ýükläp alyň we Android telefonyňyza gurnaň.
+4. *(Isleg boýunça Release APK üçin)* GitHub Repository **Settings -> Secrets and variables -> Actions** bölüminde şu gizlin açarlary goşuň:
+   - `KEYSTORE_BASE64`: `.jks` keystore faýlyňyzyň base64 görnüşi
+   - `STORE_PASSWORD`: Keystore paroly
+   - `KEY_PASSWORD`: Açar (key) paroly
 
-</div>
+## Local Build Instructions (Android Studio / CLI)
+
+```bash
+# Run unit & Robolectric tests
+./gradlew :app:testDebugUnitTest
+
+# Build Debug APK
+./gradlew :app:assembleDebug
+# Output: app/build/outputs/apk/debug/app-debug.apk
+
+# Build Release APK (requires upload keystore env vars)
+./gradlew :app:assembleRelease
+```

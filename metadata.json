@@ -1,0 +1,6 @@
+{
+  "name": "Sypayy Studio",
+  "description": "Professional Android mobile video editor with multi-track timeline, real-time Media3 preview, effects, transitions, audio studio, text/subtitles, and MP4 export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
