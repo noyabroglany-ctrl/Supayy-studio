@@ -78,6 +78,7 @@ import com.example.sypayy.audio.StudioAudioLibrary
 import com.example.sypayy.domain.ColorAdjustments
 import com.example.sypayy.domain.FilterPreset
 import com.example.sypayy.domain.SubtitleCue
+import com.example.sypayy.domain.SubtitleStylePreset
 import com.example.sypayy.domain.TextAlignOption
 import com.example.sypayy.domain.TextAnimationType
 import com.example.sypayy.domain.TextFontOption
@@ -362,6 +363,10 @@ fun TextEditorScreen(
     val timeline by editorViewModel.timeline.collectAsStateWithLifecycle()
     val playheadMs by editorViewModel.previewController.playheadMs.collectAsStateWithLifecycle()
     val selectedTextId by editorViewModel.selectedTextId.collectAsStateWithLifecycle()
+    val customTextPresets by editorViewModel.customTextPresets.collectAsStateWithLifecycle()
+    val speechStatus by editorViewModel.speechStatus.collectAsStateWithLifecycle()
+    val isDictating by editorViewModel.isDictatingSubtitles.collectAsStateWithLifecycle()
+    val partialSubtitle by editorViewModel.partialSubtitleText.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var tabSubtitles by remember { mutableStateOf(false) }
@@ -376,13 +381,20 @@ fun TextEditorScreen(
     var bgColor by remember(editingItem?.id) { mutableStateOf(editingItem?.backgroundColorHex ?: 0x00000000) }
     var outline by remember(editingItem?.id) { mutableStateOf(editingItem?.outlineEnabled ?: true) }
     var shadow by remember(editingItem?.id) { mutableStateOf(editingItem?.shadowEnabled ?: true) }
+    var neonGlow by remember(editingItem?.id) { mutableStateOf(editingItem?.neonGlowEnabled ?: false) }
+    var neonColor by remember(editingItem?.id) { mutableStateOf(editingItem?.neonGlowColorHex ?: 0xFF22D3EE) }
+    var animatedGrad by remember(editingItem?.id) { mutableStateOf(editingItem?.animatedGradientEnabled ?: false) }
+    var gradStart by remember(editingItem?.id) { mutableStateOf(editingItem?.gradientStartColorHex ?: 0xFF8B5CF6) }
+    var gradEnd by remember(editingItem?.id) { mutableStateOf(editingItem?.gradientEndColorHex ?: 0xFF22D3EE) }
     var alignment by remember(editingItem?.id) { mutableStateOf(editingItem?.alignment ?: TextAlignOption.CENTER) }
     var letterSpacing by remember(editingItem?.id) { mutableFloatStateOf(editingItem?.letterSpacingSp ?: 0.5f) }
     var lineSpacing by remember(editingItem?.id) { mutableFloatStateOf(editingItem?.lineHeightMultiplier ?: 1.2f) }
     var opacity by remember(editingItem?.id) { mutableFloatStateOf(editingItem?.opacity ?: 1.0f) }
     var animation by remember(editingItem?.id) { mutableStateOf(editingItem?.animation ?: TextAnimationType.POP_UP) }
     var durationMs by remember(editingItem?.id) { mutableFloatStateOf((editingItem?.durationMs ?: 3000L).toFloat()) }
+    var presetNameInput by remember { mutableStateOf("") }
 
+    var subStyle by remember { mutableStateOf(SubtitleStylePreset.CLASSIC_DARK) }
     var subtitleText by remember { mutableStateOf("") }
     var subtitleStartMs by remember(playheadMs) { mutableStateOf(playheadMs.toString()) }
     var subtitleEndMs by remember(playheadMs) { mutableStateOf((playheadMs + 2500L).toString()) }
@@ -533,13 +545,36 @@ fun TextEditorScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Outline", style = MaterialTheme.typography.bodySmall)
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Switch(checked = outline, onCheckedChange = { outline = it })
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Shadow", style = MaterialTheme.typography.bodySmall)
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Switch(checked = shadow, onCheckedChange = { shadow = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Neon", style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.width(4.dp))
+                            Switch(checked = neonGlow, onCheckedChange = { neonGlow = it })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Animated Gradient Fill", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = animatedGrad, onCheckedChange = { animatedGrad = it })
+                    }
+                    if (neonGlow || animatedGrad) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0xFF22D3EEL to "Cyan", 0xFF8B5CF6L to "Violet", 0xFFEC4899L to "Pink", 0xFFFACC15L to "Gold").forEach { (hex, lbl) ->
+                                FilterChip(
+                                    selected = neonColor == hex || gradEnd == hex,
+                                    onClick = {
+                                        neonColor = hex
+                                        gradEnd = hex
+                                    },
+                                    label = { Text(lbl) }
+                                )
+                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -549,27 +584,30 @@ fun TextEditorScreen(
                     }
                 }
                 item {
+                    val currentDraftItem = TextOverlayItem(
+                        text = textValue.ifBlank { "Sypayy Studio" },
+                        timelineStartMs = playheadMs,
+                        durationMs = durationMs.toLong(),
+                        font = fontOption,
+                        fontSizeSp = fontSize,
+                        textColorHex = textColor,
+                        backgroundColorHex = bgColor,
+                        outlineEnabled = outline,
+                        shadowEnabled = shadow,
+                        neonGlowEnabled = neonGlow,
+                        neonGlowColorHex = neonColor,
+                        animatedGradientEnabled = animatedGrad,
+                        gradientStartColorHex = gradStart,
+                        gradientEndColorHex = gradEnd,
+                        alignment = alignment,
+                        letterSpacingSp = letterSpacing,
+                        lineHeightMultiplier = lineSpacing,
+                        opacity = opacity,
+                        animation = animation
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
-                            onClick = {
-                                val newItem = TextOverlayItem(
-                                    text = textValue.ifBlank { "Sypayy Studio" },
-                                    timelineStartMs = playheadMs,
-                                    durationMs = durationMs.toLong(),
-                                    font = fontOption,
-                                    fontSizeSp = fontSize,
-                                    textColorHex = textColor,
-                                    backgroundColorHex = bgColor,
-                                    outlineEnabled = outline,
-                                    shadowEnabled = shadow,
-                                    alignment = alignment,
-                                    letterSpacingSp = letterSpacing,
-                                    lineHeightMultiplier = lineSpacing,
-                                    opacity = opacity,
-                                    animation = animation
-                                )
-                                editorViewModel.addTextOverlay(newItem)
-                            },
+                            onClick = { editorViewModel.addTextOverlay(currentDraftItem) },
                             colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
                             modifier = Modifier.weight(1f).testTag("add_text_overlay_button")
                         ) { Text("Add as New") }
@@ -587,6 +625,11 @@ fun TextEditorScreen(
                                             backgroundColorHex = bgColor,
                                             outlineEnabled = outline,
                                             shadowEnabled = shadow,
+                                            neonGlowEnabled = neonGlow,
+                                            neonGlowColorHex = neonColor,
+                                            animatedGradientEnabled = animatedGrad,
+                                            gradientStartColorHex = gradStart,
+                                            gradientEndColorHex = gradEnd,
                                             alignment = alignment,
                                             letterSpacingSp = letterSpacing,
                                             lineHeightMultiplier = lineSpacing,
@@ -603,8 +646,86 @@ fun TextEditorScreen(
                         }
                     }
                 }
+                item {
+                    Text("Custom Text Presets", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = presetNameInput,
+                            onValueChange = { presetNameInput = it },
+                            label = { Text("Save Current Style As") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(onClick = {
+                            val presetItem = TextOverlayItem(
+                                text = textValue.ifBlank { "Sypayy Studio" },
+                                font = fontOption,
+                                fontSizeSp = fontSize,
+                                textColorHex = textColor,
+                                backgroundColorHex = bgColor,
+                                outlineEnabled = outline,
+                                shadowEnabled = shadow,
+                                neonGlowEnabled = neonGlow,
+                                neonGlowColorHex = neonColor,
+                                animatedGradientEnabled = animatedGrad,
+                                gradientStartColorHex = gradStart,
+                                gradientEndColorHex = gradEnd,
+                                alignment = alignment,
+                                letterSpacingSp = letterSpacing,
+                                lineHeightMultiplier = lineSpacing,
+                                opacity = opacity,
+                                animation = animation
+                            )
+                            editorViewModel.saveCustomTextPreset(presetNameInput, presetItem)
+                            presetNameInput = ""
+                        }) { Text("Save") }
+                    }
+                    if (customTextPresets.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(customTextPresets, key = { it.id }) { preset ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        val p = preset.item
+                                        fontOption = p.font
+                                        fontSize = p.fontSizeSp
+                                        textColor = p.textColorHex
+                                        bgColor = p.backgroundColorHex
+                                        outline = p.outlineEnabled
+                                        shadow = p.shadowEnabled
+                                        neonGlow = p.neonGlowEnabled
+                                        neonColor = p.neonGlowColorHex
+                                        animatedGrad = p.animatedGradientEnabled
+                                        gradStart = p.gradientStartColorHex
+                                        gradEnd = p.gradientEndColorHex
+                                        animation = p.animation
+                                    },
+                                    trailingIcon = {
+                                        IconButton(onClick = { editorViewModel.deleteCustomTextPreset(preset.id) }, modifier = Modifier.size(18.dp)) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete text preset", modifier = Modifier.size(14.dp))
+                                        }
+                                    },
+                                    label = { Text(preset.name) }
+                                )
+                            }
+                        }
+                    }
+                }
             } else {
-                // Subtitles & SRT Import/Export
+                item {
+                    AutoSubtitlePanel(
+                        speechStatus = speechStatus,
+                        isDictating = isDictating,
+                        partialText = partialSubtitle,
+                        selectedStyle = subStyle,
+                        onSelectStyle = { subStyle = it },
+                        onDetectOfflineSlots = { editorViewModel.detectOfflineSubtitleSlots(it) },
+                        onStartDictation = { editorViewModel.startLiveSubtitleDictation(it) },
+                        onStopDictation = { editorViewModel.stopLiveSubtitleDictation() }
+                    )
+                }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
@@ -666,7 +787,14 @@ fun TextEditorScreen(
                                     val e = (subtitleEndMs.toLongOrNull() ?: (s + 2000L)).coerceAtLeast(s + 300L)
                                     if (subtitleText.isNotBlank()) {
                                         editorViewModel.addSubtitleCue(
-                                            SubtitleCue(text = subtitleText.trim(), startTimeMs = s, endTimeMs = e)
+                                            SubtitleCue(
+                                                text = subtitleText.trim(),
+                                                startTimeMs = s,
+                                                endTimeMs = e,
+                                                fontSizeSp = subStyle.fontSizeSp,
+                                                textColorHex = subStyle.textColorHex,
+                                                backgroundColorHex = subStyle.backgroundColorHex
+                                            )
                                         )
                                         subtitleText = ""
                                     }
@@ -679,21 +807,28 @@ fun TextEditorScreen(
                 }
                 items(timeline.subtitles, key = { it.id }) { cue ->
                     Card(colors = CardDefaults.cardColors(containerColor = StudioSurface)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(cue.text, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "${TimeFormatters.formatSrtTimestamp(cue.startTimeMs)} --> ${TimeFormatters.formatSrtTimestamp(cue.endTimeMs)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = StudioCyan
-                                )
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(cue.text, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "${TimeFormatters.formatSrtTimestamp(cue.startTimeMs)} --> ${TimeFormatters.formatSrtTimestamp(cue.endTimeMs)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StudioCyan
+                                    )
+                                }
+                                IconButton(onClick = { editorViewModel.removeSubtitleCue(cue.id) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete subtitle", tint = StudioError)
+                                }
                             }
-                            IconButton(onClick = { editorViewModel.removeSubtitleCue(cue.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete subtitle", tint = StudioError)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { editorViewModel.nudgeSubtitleTiming(cue.id, -200L, -200L) }) { Text("<- 0.2s") }
+                                OutlinedButton(onClick = { editorViewModel.nudgeSubtitleTiming(cue.id, 200L, 200L) }) { Text("+0.2s ->") }
+                                OutlinedButton(onClick = { editorViewModel.nudgeSubtitleTiming(cue.id, 0L, 400L) }) { Text("+0.4s Out") }
                             }
                         }
                     }
@@ -783,6 +918,7 @@ fun FiltersLibraryScreen(
 ) {
     val timeline by editorViewModel.timeline.collectAsStateWithLifecycle()
     val selectedClipIds by editorViewModel.selectedClipIds.collectAsStateWithLifecycle()
+    val customPresets by editorViewModel.customColorPresets.collectAsStateWithLifecycle()
     val clip = timeline.mainClips.firstOrNull { it.id in selectedClipIds } ?: timeline.mainClips.firstOrNull()
 
     Scaffold(
@@ -824,6 +960,18 @@ fun FiltersLibraryScreen(
                     }
                 }
                 item {
+                    RgbCurveAndLutSection(
+                        adjustments = adj,
+                        customPresets = customPresets,
+                        onUpdateAdjustments = editorViewModel::setColorAdjustments,
+                        onImportCubeLut = editorViewModel::importCubeLutUri,
+                        onClearLut = editorViewModel::clearCubeLut,
+                        onSaveCustomPreset = editorViewModel::saveCustomColorPreset,
+                        onApplyCustomPreset = editorViewModel::applyCustomColorPreset,
+                        onDeleteCustomPreset = editorViewModel::deleteCustomColorPreset
+                    )
+                }
+                item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -838,10 +986,13 @@ fun FiltersLibraryScreen(
                 item { AdjustmentSlider("Brightness", adj.brightness, -1f..1f) { editorViewModel.setColorAdjustments(adj.copy(brightness = it)) } }
                 item { AdjustmentSlider("Contrast", adj.contrast, -1f..1f) { editorViewModel.setColorAdjustments(adj.copy(contrast = it)) } }
                 item { AdjustmentSlider("Saturation", adj.saturation, -1f..1f) { editorViewModel.setColorAdjustments(adj.copy(saturation = it)) } }
+                item { AdjustmentSlider("Hue Shift", adj.hueShift, -180f..180f) { editorViewModel.setColorAdjustments(adj.copy(hueShift = it)) } }
+                item { AdjustmentSlider("Luminance", adj.luminance, -1f..1f) { editorViewModel.setColorAdjustments(adj.copy(luminance = it)) } }
                 item { AdjustmentSlider("Exposure", adj.exposure, -1f..1f) { editorViewModel.setColorAdjustments(adj.copy(exposure = it)) } }
                 item { AdjustmentSlider("Temperature", adj.temperature, -1f..1f) { editorViewModel.setColorAdjustments(adj.copy(temperature = it)) } }
                 item { AdjustmentSlider("Tint", adj.tint, -1f..1f) { editorViewModel.setColorAdjustments(adj.copy(tint = it)) } }
                 item { AdjustmentSlider("Highlights", adj.highlights, -1f..1f) { editorViewModel.setColorAdjustments(adj.copy(highlights = it)) } }
+                item { AdjustmentSlider("Midtones", adj.midtones, -1f..1f) { editorViewModel.setColorAdjustments(adj.copy(midtones = it)) } }
                 item { AdjustmentSlider("Shadows", adj.shadows, -1f..1f) { editorViewModel.setColorAdjustments(adj.copy(shadows = it)) } }
                 item { AdjustmentSlider("Sharpness", adj.sharpness, 0f..1f) { editorViewModel.setColorAdjustments(adj.copy(sharpness = it)) } }
                 item { AdjustmentSlider("Vignette", adj.vignette, 0f..1f) { editorViewModel.setColorAdjustments(adj.copy(vignette = it)) } }

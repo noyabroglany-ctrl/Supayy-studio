@@ -90,7 +90,8 @@ class PreviewController(
 
         val signature = timeline.mainClips.hashCode() * 31 +
             timeline.audioClips.hashCode() * 17 +
-            timeline.aspectRatio.hashCode()
+            timeline.aspectRatio.hashCode() * 13 +
+            timeline.projectFps.hashCode()
         if (signature == lastTimelineSignature) return
         lastTimelineSignature = signature
 
@@ -142,7 +143,8 @@ class PreviewController(
                     gain = if (audio.isMuted) 0f else audio.volume,
                     fadeInMs = audio.fadeInMs,
                     fadeOutMs = audio.fadeOutMs,
-                    clipDurationMs = audio.durationMs
+                    clipDurationMs = audio.durationMs,
+                    keyframeTracks = if (audio.isMuted) emptyList() else audio.keyframeTracks
                 )
                 EditedMediaItem.Builder(item)
                     .setDurationUs(audio.sourceDurationMs * 1000L)

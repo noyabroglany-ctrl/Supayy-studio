@@ -39,6 +39,43 @@ data class ExportedVideoEntity(
     val createdAtMs: Long
 )
 
+@Entity(tableName = "custom_text_presets")
+data class CustomTextPresetEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val itemJson: String,
+    val createdAtMs: Long
+)
+
+@Entity(tableName = "custom_color_presets")
+data class CustomColorPresetEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val presetJson: String,
+    val createdAtMs: Long
+)
+
+@Entity(tableName = "custom_templates")
+data class CustomTemplateEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val subtitle: String,
+    val aspectRatioLabel: String,
+    val fps: Int,
+    val timelineJson: String,
+    val createdAtMs: Long
+)
+
+@Entity(tableName = "project_snapshots")
+data class ProjectSnapshotEntity(
+    @PrimaryKey val id: String,
+    val projectId: String,
+    val projectName: String,
+    val timelineJson: String,
+    val reason: String,
+    val savedAtMs: Long
+)
+
 @Dao
 interface ProjectDao {
     @Query("SELECT * FROM projects ORDER BY updatedAtMs DESC")
@@ -72,14 +109,68 @@ interface ExportedVideoDao {
     suspend fun deleteExportById(id: String)
 }
 
+@Dao
+interface StudioPresetDao {
+    @Query("SELECT * FROM custom_text_presets ORDER BY createdAtMs DESC")
+    fun observeTextPresets(): Flow<List<CustomTextPresetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTextPreset(entity: CustomTextPresetEntity)
+
+    @Query("DELETE FROM custom_text_presets WHERE id = :id")
+    suspend fun deleteTextPreset(id: String)
+
+    @Query("SELECT * FROM custom_color_presets ORDER BY createdAtMs DESC")
+    fun observeColorPresets(): Flow<List<CustomColorPresetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertColorPreset(entity: CustomColorPresetEntity)
+
+    @Query("DELETE FROM custom_color_presets WHERE id = :id")
+    suspend fun deleteColorPreset(id: String)
+
+    @Query("SELECT * FROM custom_templates ORDER BY createdAtMs DESC")
+    fun observeCustomTemplates(): Flow<List<CustomTemplateEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomTemplate(entity: CustomTemplateEntity)
+
+    @Query("DELETE FROM custom_templates WHERE id = :id")
+    suspend fun deleteCustomTemplate(id: String)
+}
+
+@Dao
+interface ProjectSnapshotDao {
+    @Query("SELECT * FROM project_snapshots WHERE projectId = :projectId ORDER BY savedAtMs DESC")
+    fun observeSnapshots(projectId: String): Flow<List<ProjectSnapshotEntity>>
+
+    @Query("SELECT * FROM project_snapshots WHERE projectId = :projectId ORDER BY savedAtMs DESC LIMIT 1")
+    suspend fun getLatestSnapshot(projectId: String): ProjectSnapshotEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSnapshot(entity: ProjectSnapshotEntity)
+
+    @Query("DELETE FROM project_snapshots WHERE projectId = :projectId AND id NOT IN (SELECT id FROM project_snapshots WHERE projectId = :projectId ORDER BY savedAtMs DESC LIMIT 10)")
+    suspend fun pruneOldSnapshots(projectId: String)
+}
+
 @Database(
-    entities = [ProjectEntity::class, ExportedVideoEntity::class],
-    version = 1,
+    entities = [
+        ProjectEntity::class,
+        ExportedVideoEntity::class,
+        CustomTextPresetEntity::class,
+        CustomColorPresetEntity::class,
+        CustomTemplateEntity::class,
+        ProjectSnapshotEntity::class
+    ],
+    version = 2,
     exportSchema = false
 )
 abstract class SypayyDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
     abstract fun exportedVideoDao(): ExportedVideoDao
+    abstract fun studioPresetDao(): StudioPresetDao
+    abstract fun projectSnapshotDao(): ProjectSnapshotDao
 
     companion object {
         @Volatile

@@ -63,10 +63,10 @@ class VideoExportEngine(private val context: Context) {
             warnings.add("${config.frameRate} FPS is unsupported by hardware encoder; falling back to 30 FPS.")
         }
         if (timeline.mainClips.any { it.isReversed }) {
-            warnings.add("Reverse video playback uses frame-order fallback when hardware reverse decode is unsupported.")
+            warnings.add("Reverse video playback uses hardware decode order fallback on devices without native reverse decode.")
         }
-        if (timeline.videoOverlays.any { it.chromaKeyEnabled }) {
-            warnings.add("Chroma key green-screen is previewed only unless custom GL multi-input compositor is enabled.")
+        if (timeline.videoOverlays.isNotEmpty()) {
+            warnings.add("Video-in-video overlay tracks render in live preview; image overlays, stickers, texts, subtitles, LUTs, chroma key & masks burn directly into MP4.")
         }
         if (StorageUtils.isLowStorageForExport(context)) {
             warnings.add("Low internal storage detected (<150 MB free). Consider freeing space before exporting.")
@@ -117,13 +117,22 @@ class VideoExportEngine(private val context: Context) {
             val activeSubtitles = timeline.subtitles.filter {
                 it.startTimeMs < clip.timelineEndMs && it.endTimeMs > clip.timelineStartMs
             }
+            val activeStickers = timeline.stickers.filter {
+                it.timelineStartMs < clip.timelineEndMs && it.timelineEndMs > clip.timelineStartMs
+            }
+            val activeOverlays = timeline.imageOverlays.filter {
+                it.timelineStartMs < clip.timelineEndMs && it.timelineEndMs > clip.timelineStartMs
+            }
             val itemEffects = Media3ClipEffectsBuilder.buildClipEffects(
                 context = context,
                 clip = clip,
                 outputWidth = outW,
                 outputHeight = outH,
                 activeTexts = activeTexts,
-                activeSubtitles = activeSubtitles
+                activeSubtitles = activeSubtitles,
+                activeStickers = activeStickers,
+                activeOverlays = activeOverlays,
+                motionTracks = timeline.motionTracks
             )
             EditedMediaItem.Builder(mediaBuilder.build())
                 .setDurationUs(clip.sourceDurationMs * 1000L)
@@ -151,7 +160,8 @@ class VideoExportEngine(private val context: Context) {
                     gain = if (audio.isMuted) 0f else audio.volume,
                     fadeInMs = audio.fadeInMs,
                     fadeOutMs = audio.fadeOutMs,
-                    clipDurationMs = audio.durationMs
+                    clipDurationMs = audio.durationMs,
+                    keyframeTracks = if (audio.isMuted) emptyList() else audio.keyframeTracks
                 )
                 EditedMediaItem.Builder(item)
                     .setDurationUs(audio.sourceDurationMs * 1000L)

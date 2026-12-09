@@ -22,6 +22,7 @@ import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.domain.TextOverlayItem
 import com.example.sypayy.utils.TimeFormatters
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -68,6 +69,7 @@ object SrtParser {
 data class TextAnimFrame(
     val alpha: Float,
     val scale: Float,
+    val offsetXFraction: Float,
     val offsetYFraction: Float,
     val visibleText: String
 )
@@ -75,7 +77,7 @@ data class TextAnimFrame(
 object TextAnimationEvaluator {
     fun evaluate(item: TextOverlayItem, playheadMs: Long): TextAnimFrame {
         if (playheadMs < item.timelineStartMs || playheadMs > item.timelineEndMs) {
-            return TextAnimFrame(0f, 1f, 0f, "")
+            return TextAnimFrame(0f, 1f, 0f, 0f, "")
         }
         val elapsed = (playheadMs - item.timelineStartMs).coerceAtLeast(0L)
         val remaining = (item.timelineEndMs - playheadMs).coerceAtLeast(0L)
@@ -84,28 +86,51 @@ object TextAnimationEvaluator {
         val pOut = (remaining.toFloat() / animMs.toFloat()).coerceIn(0f, 1f)
 
         return when (item.animation) {
-            TextAnimationType.NONE -> TextAnimFrame(item.opacity, 1f, 0f, item.text)
-            TextAnimationType.FADE_IN -> TextAnimFrame(item.opacity * pIn, 1f, 0f, item.text)
-            TextAnimationType.FADE_OUT -> TextAnimFrame(item.opacity * pOut, 1f, 0f, item.text)
-            TextAnimationType.TYPEWRITER -> {
+            TextAnimationType.NONE -> TextAnimFrame(item.opacity, 1f, 0f, 0f, item.text)
+            TextAnimationType.FADE_IN -> TextAnimFrame(item.opacity * pIn, 1f, 0f, 0f, item.text)
+            TextAnimationType.FADE_OUT -> TextAnimFrame(item.opacity * pOut, 1f, 0f, 0f, item.text)
+            TextAnimationType.TYPEWRITER, TextAnimationType.LETTER_BY_LETTER -> {
                 val count = ((item.text.length * pIn).roundToInt()).coerceIn(0, item.text.length)
-                TextAnimFrame(item.opacity, 1f, 0f, item.text.take(count))
+                TextAnimFrame(item.opacity, 1f, 0f, 0f, item.text.take(count))
+            }
+            TextAnimationType.WORD_BY_WORD -> {
+                val words = item.text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                if (words.isEmpty()) TextAnimFrame(item.opacity, 1f, 0f, 0f, item.text)
+                else {
+                    val count = ((words.size * pIn).roundToInt()).coerceIn(1, words.size)
+                    TextAnimFrame(item.opacity, 1f, 0f, 0f, words.take(count).joinToString(" "))
+                }
             }
             TextAnimationType.SLIDE_IN -> {
                 val ease = 1f - (1f - pIn) * (1f - pIn)
-                TextAnimFrame(item.opacity * pIn, 1f, (1f - ease) * 0.08f, item.text)
+                TextAnimFrame(item.opacity * pIn, 1f, 0f, (1f - ease) * 0.1f, item.text)
+            }
+            TextAnimationType.SLIDE_LEFT -> {
+                val ease = 1f - (1f - pIn) * (1f - pIn)
+                TextAnimFrame(item.opacity * pIn, 1f, (1f - ease) * 0.18f, 0f, item.text)
+            }
+            TextAnimationType.SLIDE_RIGHT -> {
+                val ease = 1f - (1f - pIn) * (1f - pIn)
+                TextAnimFrame(item.opacity * pIn, 1f, -(1f - ease) * 0.18f, 0f, item.text)
             }
             TextAnimationType.POP_UP -> {
                 val scale = if (pIn < 0.7f) 0.4f + (pIn / 0.7f) * 0.72f else 1.12f - ((pIn - 0.7f) / 0.3f) * 0.12f
-                TextAnimFrame(item.opacity * pIn, scale, 0f, item.text)
+                TextAnimFrame(item.opacity * pIn, scale, 0f, 0f, item.text)
             }
             TextAnimationType.BOUNCE -> {
                 val bounce = 1f + abs(sin(pIn * Math.PI * 2.5)).toFloat() * (1f - pIn) * 0.25f
-                TextAnimFrame(item.opacity, bounce, 0f, item.text)
+                TextAnimFrame(item.opacity, bounce, 0f, 0f, item.text)
+            }
+            TextAnimationType.ELASTIC -> {
+                val elastic = if (pIn == 0f || pIn == 1f) pIn else {
+                    val decay = 2.0.pow(-8.0 * pIn).toFloat()
+                    1f + decay * sin((pIn * 10f - 0.75f) * (2f * Math.PI / 3f)).toFloat() * 0.4f
+                }
+                TextAnimFrame(item.opacity * pIn.coerceAtMost(1f), elastic.coerceIn(0.4f, 1.5f), 0f, 0f, item.text)
             }
             TextAnimationType.ZOOM -> {
                 val scale = 0.65f + 0.35f * pIn
-                TextAnimFrame(item.opacity * pIn, scale, 0f, item.text)
+                TextAnimFrame(item.opacity * pIn, scale, 0f, 0f, item.text)
             }
         }
     }
@@ -130,17 +155,24 @@ object OverlayBitmapRenderer {
         item: TextOverlayItem,
         frameWidth: Int,
         frameHeight: Int,
-        playheadMs: Long = item.timelineStartMs + item.animationDurationMs
+        playheadMs: Long = item.timelineStartMs + item.animationDurationMs,
+        scaleOverride: Float? = null,
+        opacityOverride: Float? = null
     ): Bitmap {
         val anim = TextAnimationEvaluator.evaluate(item, playheadMs)
         val displayString = anim.visibleText.ifEmpty { " " }
+        val effectiveScale = scaleOverride ?: item.scale
+        val effectiveAlpha = (opacityOverride ?: anim.alpha).coerceIn(0f, 1f)
+
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = resolveTypeface(context, item.font)
-            textSize = (item.fontSizeSp * (frameWidth / 360f) * item.scale * anim.scale).coerceAtLeast(16f)
+            textSize = (item.fontSizeSp * (frameWidth / 360f) * effectiveScale * anim.scale).coerceAtLeast(16f)
             color = item.textColorHex.toInt()
-            alpha = (anim.alpha * 255).roundToInt().coerceIn(0, 255)
+            alpha = (effectiveAlpha * 255).roundToInt().coerceIn(0, 255)
             letterSpacing = item.letterSpacingSp / 20f
-            if (item.shadowEnabled) {
+            if (item.neonGlowEnabled) {
+                setShadowLayer(22f, 0f, 0f, item.neonGlowColorHex.toInt())
+            } else if (item.shadowEnabled) {
                 setShadowLayer(8f, 3f, 3f, Color.argb(180, 0, 0, 0))
             }
         }
@@ -150,20 +182,45 @@ object OverlayBitmapRenderer {
             TextAlignOption.CENTER -> Layout.Alignment.ALIGN_CENTER
             TextAlignOption.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
         }
+        val preLayout = StaticLayout.Builder
+            .obtain(displayString, 0, displayString.length, textPaint, maxTextWidth)
+            .setAlignment(align)
+            .setLineSpacing(0f, item.lineHeightMultiplier)
+            .build()
+
+        val actualWidth = (0 until preLayout.lineCount)
+            .maxOfOrNull { preLayout.getLineWidth(it) }
+            ?.roundToInt()
+            ?.coerceAtLeast(24) ?: 100
+        val padX = 32
+        val padY = 22
+        val bmpW = (actualWidth + padX * 2).coerceAtLeast(72)
+        val bmpH = (preLayout.height + padY * 2).coerceAtLeast(52)
+
+        if (item.animatedGradientEnabled) {
+            val phase = ((playheadMs % 2400L) / 2400f)
+            val shift = phase * bmpW
+            textPaint.shader = android.graphics.LinearGradient(
+                shift,
+                0f,
+                shift + bmpW.toFloat(),
+                bmpH * 0.4f,
+                intArrayOf(
+                    item.gradientStartColorHex.toInt(),
+                    item.gradientEndColorHex.toInt(),
+                    item.gradientStartColorHex.toInt()
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                android.graphics.Shader.TileMode.MIRROR
+            )
+        }
+
         val layout = StaticLayout.Builder
             .obtain(displayString, 0, displayString.length, textPaint, maxTextWidth)
             .setAlignment(align)
             .setLineSpacing(0f, item.lineHeightMultiplier)
             .build()
 
-        val actualWidth = (0 until layout.lineCount)
-            .maxOfOrNull { layout.getLineWidth(it) }
-            ?.roundToInt()
-            ?.coerceAtLeast(24) ?: 100
-        val padX = 28
-        val padY = 18
-        val bmpW = (actualWidth + padX * 2).coerceAtLeast(64)
-        val bmpH = (layout.height + padY * 2).coerceAtLeast(48)
         val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
@@ -171,7 +228,7 @@ object OverlayBitmapRenderer {
         if (bgAlpha > 0) {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = item.backgroundColorHex.toInt()
-                alpha = (bgAlpha * anim.alpha).roundToInt().coerceIn(0, 255)
+                alpha = (bgAlpha * effectiveAlpha).roundToInt().coerceIn(0, 255)
             }
             canvas.drawRoundRect(RectF(0f, 0f, bmpW.toFloat(), bmpH.toFloat()), 16f, 16f, bgPaint)
         }
@@ -185,10 +242,11 @@ object OverlayBitmapRenderer {
         canvas.translate(dx, padY.toFloat())
         if (item.outlineEnabled) {
             val strokePaint = TextPaint(textPaint).apply {
+                shader = null
                 style = Paint.Style.STROKE
                 strokeWidth = (textPaint.textSize * 0.08f).coerceAtLeast(3f)
                 color = item.outlineColorHex.toInt()
-                alpha = (anim.alpha * 255).roundToInt().coerceIn(0, 255)
+                alpha = (effectiveAlpha * 255).roundToInt().coerceIn(0, 255)
             }
             val strokeLayout = StaticLayout.Builder
                 .obtain(displayString, 0, displayString.length, strokePaint, maxTextWidth)
@@ -196,6 +254,17 @@ object OverlayBitmapRenderer {
                 .setLineSpacing(0f, item.lineHeightMultiplier)
                 .build()
             strokeLayout.draw(canvas)
+        }
+        if (item.neonGlowEnabled) {
+            val glowPaint = TextPaint(textPaint).apply {
+                setShadowLayer(26f, 0f, 0f, item.neonGlowColorHex.toInt())
+            }
+            StaticLayout.Builder
+                .obtain(displayString, 0, displayString.length, glowPaint, maxTextWidth)
+                .setAlignment(align)
+                .setLineSpacing(0f, item.lineHeightMultiplier)
+                .build()
+                .draw(canvas)
         }
         layout.draw(canvas)
         canvas.restore()

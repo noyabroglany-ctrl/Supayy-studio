@@ -9,23 +9,37 @@ import com.example.sypayy.audio.AudioWaveformExtractor
 import com.example.sypayy.audio.BuiltInAudioTrack
 import com.example.sypayy.audio.StudioAudioLibrary
 import com.example.sypayy.core.StudioContainer
+import com.example.sypayy.data.ProjectSnapshotSummary
 import com.example.sypayy.data.ProjectSummary
 import com.example.sypayy.data.StudioTemplate
 import com.example.sypayy.database.StudioPreferences
 import com.example.sypayy.domain.AspectRatioPreset
 import com.example.sypayy.domain.AudioClip
 import com.example.sypayy.domain.AudioTrackCategory
+import com.example.sypayy.domain.ChromaKeyConfig
 import com.example.sypayy.domain.ColorAdjustments
 import com.example.sypayy.domain.CropRect
+import com.example.sypayy.domain.CustomColorPreset
+import com.example.sypayy.domain.CustomTextPreset
 import com.example.sypayy.domain.EffectSpec
 import com.example.sypayy.domain.ExportConfig
 import com.example.sypayy.domain.ExportedVideoRecord
 import com.example.sypayy.domain.FilterPreset
+import com.example.sypayy.domain.KeyframeInterpolation
+import com.example.sypayy.domain.KeyframeProperty
+import com.example.sypayy.domain.KeyframeTrack
+import com.example.sypayy.domain.MaskSpec
 import com.example.sypayy.domain.MediaAsset
-import com.example.sypayy.domain.MediaType
+import com.example.sypayy.domain.MissingMediaItem
+import com.example.sypayy.domain.MotionTrackPath
+import com.example.sypayy.domain.MotionTrackPoint
 import com.example.sypayy.domain.OverlayClip
 import com.example.sypayy.domain.ResolutionPreset
+import com.example.sypayy.domain.SpeedCurvePoint
+import com.example.sypayy.domain.SpeedCurvePreset
+import com.example.sypayy.domain.StickerOverlayItem
 import com.example.sypayy.domain.SubtitleCue
+import com.example.sypayy.domain.SubtitleStylePreset
 import com.example.sypayy.domain.TextOverlayItem
 import com.example.sypayy.domain.TimelineState
 import com.example.sypayy.domain.TransitionSpec
@@ -33,7 +47,12 @@ import com.example.sypayy.domain.VideoClip
 import com.example.sypayy.domain.VideoProject
 import com.example.sypayy.domain.VisualEffectType
 import com.example.sypayy.export.ExportEvent
+import com.example.sypayy.gl.CubeLutParser
+import com.example.sypayy.keyframe.KeyframeEvaluator
+import com.example.sypayy.keyframe.MotionTrackerEngine
 import com.example.sypayy.preview.PreviewController
+import com.example.sypayy.speed.SpeedCurveEngine
+import com.example.sypayy.subtitles.SpeechRecognitionStatus
 import com.example.sypayy.text.SrtParser
 import com.example.sypayy.timeline.LambdaEditCommand
 import com.example.sypayy.timeline.TimelineEngine
@@ -46,6 +65,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -89,6 +109,10 @@ class HomeViewModel(private val container: StudioContainer) : ViewModel() {
         if (query.isBlank()) all else all.filter { it.title.contains(query, ignoreCase = true) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val customTemplates: StateFlow<List<StudioTemplate>> =
+        (container.projectRepository.customTemplatesFlow ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     fun setSearchQuery(q: String) {
         _searchQuery.value = q
     }
@@ -108,6 +132,20 @@ class HomeViewModel(private val container: StudioContainer) : ViewModel() {
             val created = container.projectRepository.createProject(name, aspectRatio, fps, template)
             container.settingsRepository.setLastOpenedProjectId(created.id)
             onCreated(created.id)
+        }
+    }
+
+    fun deleteCustomTemplate(id: String) {
+        viewModelScope.launch { container.projectRepository.deleteCustomTemplate(id) }
+    }
+
+    fun importBackupFromUri(uri: Uri, onRestored: (String) -> Unit) {
+        viewModelScope.launch {
+            val restored = container.backupManager.importBackupFromUri(uri)
+            if (restored != null) {
+                container.projectRepository.saveProject(restored)
+                onRestored(restored.id)
+            }
         }
     }
 
@@ -173,8 +211,14 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
     private val _selectedOverlayId = MutableStateFlow<String?>(null)
     val selectedOverlayId: StateFlow<String?> = _selectedOverlayId.asStateFlow()
 
+    private val _selectedStickerId = MutableStateFlow<String?>(null)
+    val selectedStickerId: StateFlow<String?> = _selectedStickerId.asStateFlow()
+
     private val _clipboardClip = MutableStateFlow<VideoClip?>(null)
     val clipboardClip: StateFlow<VideoClip?> = _clipboardClip.asStateFlow()
+
+    private val _copiedKeyframeTrack = MutableStateFlow<KeyframeTrack?>(null)
+    val copiedKeyframeTrack: StateFlow<KeyframeTrack?> = _copiedKeyframeTrack.asStateFlow()
 
     private val _canUndo = MutableStateFlow(false)
     val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
@@ -197,6 +241,32 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
     private val _isRecordingVoiceover = MutableStateFlow(false)
     val isRecordingVoiceover: StateFlow<Boolean> = _isRecordingVoiceover.asStateFlow()
 
+    private val _isTrackingMotion = MutableStateFlow(false)
+    val isTrackingMotion: StateFlow<Boolean> = _isTrackingMotion.asStateFlow()
+
+    private val _isDictatingSubtitles = MutableStateFlow(false)
+    val isDictatingSubtitles: StateFlow<Boolean> = _isDictatingSubtitles.asStateFlow()
+
+    private val _partialSubtitleText = MutableStateFlow("")
+    val partialSubtitleText: StateFlow<String> = _partialSubtitleText.asStateFlow()
+
+    private val _speechStatus = MutableStateFlow(container.autoSubtitleEngine.checkSpeechCapability())
+    val speechStatus: StateFlow<SpeechRecognitionStatus> = _speechStatus.asStateFlow()
+
+    private val _missingMediaItems = MutableStateFlow<List<MissingMediaItem>>(emptyList())
+    val missingMediaItems: StateFlow<List<MissingMediaItem>> = _missingMediaItems.asStateFlow()
+
+    private val _projectSnapshots = MutableStateFlow<List<ProjectSnapshotSummary>>(emptyList())
+    val projectSnapshots: StateFlow<List<ProjectSnapshotSummary>> = _projectSnapshots.asStateFlow()
+
+    val customTextPresets: StateFlow<List<CustomTextPreset>> =
+        (container.projectRepository.customTextPresetsFlow ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val customColorPresets: StateFlow<List<CustomColorPreset>> =
+        (container.projectRepository.customColorPresetsFlow ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _exportState = MutableStateFlow<ExportUiState>(ExportUiState.Idle)
     val exportState: StateFlow<ExportUiState> = _exportState.asStateFlow()
 
@@ -211,6 +281,8 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
 
     private var exportJob: Job? = null
     private var autosaveJob: Job? = null
+    private var snapshotCollectJob: Job? = null
+    private var editsSinceSnapshot = 0
 
     fun loadProject(projectId: String) {
         if (_project.value?.id == projectId) return
@@ -224,6 +296,13 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
             refreshUndoFlags()
             container.settingsRepository.setLastOpenedProjectId(loaded.id)
             previewController.syncTimeline(loaded.timeline, preferences.value.proxyPreviewForLowRam)
+            scanMissingMedia()
+            snapshotCollectJob?.cancel()
+            snapshotCollectJob = launch {
+                container.projectRepository.observeProjectSnapshots(loaded.id)?.collect { snaps ->
+                    _projectSnapshots.value = snaps
+                }
+            }
         }
     }
 
@@ -291,6 +370,11 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
             )
             _project.value = updated
             container.projectRepository.saveProject(updated)
+            editsSinceSnapshot++
+            if (editsSinceSnapshot >= 6) {
+                editsSinceSnapshot = 0
+                container.projectRepository.saveRecoverySnapshot(updated, "Auto Recovery")
+            }
         }
     }
 
@@ -841,9 +925,445 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
         }
     }
 
+    // --- Phase 7: Keyframes, Speed Curves, Chroma Key, Masking, Tracking, Stickers, LUTs, Auto Subtitles, Recovery ---
+
+    fun selectSticker(id: String?) {
+        _selectedStickerId.value = id
+    }
+
+    fun addOrUpdateClipKeyframe(
+        property: KeyframeProperty,
+        timeMs: Long,
+        value: Float,
+        interpolation: KeyframeInterpolation = KeyframeInterpolation.LINEAR
+    ) {
+        val id = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Keyframe ${property.label}") { state ->
+            TimelineEngine.updateMainClip(state, id) { clip ->
+                val localMs = (timeMs - clip.timelineStartMs).coerceIn(0L, clip.timelineDurationMs)
+                clip.copy(
+                    keyframeTracks = KeyframeEvaluator.upsertKeyframe(
+                        clip.keyframeTracks,
+                        property,
+                        localMs,
+                        value,
+                        interpolation
+                    )
+                )
+            }
+        }
+    }
+
+    fun deleteClipKeyframe(property: KeyframeProperty, keyframeId: String) {
+        val id = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Delete keyframe") { state ->
+            TimelineEngine.updateMainClip(state, id) { clip ->
+                clip.copy(keyframeTracks = KeyframeEvaluator.deleteKeyframe(clip.keyframeTracks, property, keyframeId))
+            }
+        }
+    }
+
+    fun moveClipKeyframe(property: KeyframeProperty, keyframeId: String, newLocalMs: Long) {
+        val id = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Move keyframe") { state ->
+            TimelineEngine.updateMainClip(state, id) { clip ->
+                clip.copy(
+                    keyframeTracks = KeyframeEvaluator.moveKeyframe(
+                        clip.keyframeTracks,
+                        property,
+                        keyframeId,
+                        newLocalMs.coerceIn(0L, clip.timelineDurationMs)
+                    )
+                )
+            }
+        }
+    }
+
+    fun updateClipKeyframeInterpolation(
+        property: KeyframeProperty,
+        keyframeId: String,
+        interpolation: KeyframeInterpolation
+    ) {
+        val id = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Keyframe ease ${interpolation.label}") { state ->
+            TimelineEngine.updateMainClip(state, id) { clip ->
+                clip.copy(
+                    keyframeTracks = KeyframeEvaluator.updateKeyframeInterpolation(
+                        clip.keyframeTracks,
+                        property,
+                        keyframeId,
+                        interpolation
+                    )
+                )
+            }
+        }
+    }
+
+    fun copyClipKeyframeTrack(track: KeyframeTrack) {
+        _copiedKeyframeTrack.value = track
+        _statusBanner.value = "Copied ${track.keyframes.size} ${track.property.label} keyframe(s)"
+    }
+
+    fun pasteKeyframeTrackToSelectedClip() {
+        val track = _copiedKeyframeTrack.value ?: return
+        val id = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Paste keyframes") { state ->
+            TimelineEngine.updateMainClip(state, id) { clip ->
+                clip.copy(keyframeTracks = KeyframeEvaluator.pasteKeyframeTrack(clip.keyframeTracks, track))
+            }
+        }
+    }
+
+    fun setClipSpeedPreset(preset: SpeedCurvePreset) {
+        val id = _selectedClipIds.value.firstOrNull() ?: return
+        val points = SpeedCurveEngine.presetPoints(preset)
+        commitEdit("Speed Curve ${preset.label}") { state ->
+            TimelineEngine.updateMainClip(state, id) {
+                it.copy(speedPreset = preset, speedCurve = points)
+            }
+        }
+    }
+
+    fun upsertSpeedCurvePoint(normalizedTime: Float, speed: Float) {
+        val id = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Edit speed curve") { state ->
+            TimelineEngine.updateMainClip(state, id) { clip ->
+                val nextPoints = SpeedCurveEngine.moveOrAddPoint(clip.speedCurve, normalizedTime, speed)
+                clip.copy(speedPreset = SpeedCurvePreset.CUSTOM, speedCurve = nextPoints)
+            }
+        }
+    }
+
+    fun removeSpeedCurvePoint(pointId: String) {
+        val id = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Remove speed point") { state ->
+            TimelineEngine.updateMainClip(state, id) { clip ->
+                clip.copy(speedCurve = SpeedCurveEngine.removePoint(clip.speedCurve, pointId))
+            }
+        }
+    }
+
+    fun updateClipChromaKey(config: ChromaKeyConfig) {
+        val id = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Chroma Key") { state ->
+            TimelineEngine.updateMainClip(state, id) { it.copy(chromaKey = config) }
+        }
+    }
+
+    fun updateOverlayChromaKey(overlayId: String, config: ChromaKeyConfig) {
+        commitEdit("Overlay Chroma Key") { state ->
+            state.copy(
+                videoOverlays = state.videoOverlays.map {
+                    if (it.id == overlayId) it.copy(
+                        chromaKey = config,
+                        chromaKeyEnabled = config.enabled,
+                        chromaKeyColorHex = config.keyColorHex,
+                        chromaKeyThreshold = config.similarity
+                    ) else it
+                },
+                imageOverlays = state.imageOverlays.map {
+                    if (it.id == overlayId) it.copy(
+                        chromaKey = config,
+                        chromaKeyEnabled = config.enabled,
+                        chromaKeyColorHex = config.keyColorHex,
+                        chromaKeyThreshold = config.similarity
+                    ) else it
+                }
+            )
+        }
+    }
+
+    fun updateClipMask(mask: MaskSpec) {
+        val id = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Mask ${mask.shape.label}") { state ->
+            TimelineEngine.updateMainClip(state, id) { it.copy(mask = mask) }
+        }
+    }
+
+    fun updateOverlayMask(overlayId: String, mask: MaskSpec) {
+        commitEdit("Overlay Mask ${mask.shape.label}") { state ->
+            state.copy(
+                videoOverlays = state.videoOverlays.map { if (it.id == overlayId) it.copy(mask = mask) else it },
+                imageOverlays = state.imageOverlays.map { if (it.id == overlayId) it.copy(mask = mask) else it }
+            )
+        }
+    }
+
+    fun runAutoMotionTrack(
+        clipId: String,
+        seedNormX: Float,
+        seedNormY: Float,
+        targetLabel: String = "Tracked Object"
+    ) {
+        val clip = _timeline.value.mainClips.firstOrNull { it.id == clipId } ?: return
+        viewModelScope.launch {
+            _isTrackingMotion.value = true
+            val tracked = MotionTrackerEngine.trackObjectAcrossFrames(
+                context = container.appContext,
+                uriString = clip.uriString,
+                isImage = clip.isImage || clip.isFreezeFrame,
+                clipId = clip.id,
+                clipTimelineStartMs = clip.timelineStartMs,
+                sourceTrimStartMs = clip.trimStartMs,
+                sourceTrimEndMs = clip.trimEndMs,
+                seedNormX = seedNormX,
+                seedNormY = seedNormY
+            ).copy(targetLabel = targetLabel.ifBlank { "Tracked Object" })
+            commitEdit("Track $targetLabel") { state ->
+                TimelineEngine.upsertMotionTrack(state, tracked)
+            }
+            _isTrackingMotion.value = false
+            _statusBanner.value = "Tracked ${tracked.points.size} frame point(s) for $targetLabel."
+        }
+    }
+
+    fun addManualMotionTrackPoint(trackId: String?, clipId: String, timeMs: Long, normX: Float, normY: Float) {
+        val existing = trackId?.let { id -> _timeline.value.motionTracks.firstOrNull { it.id == id } }
+        val newPt = MotionTrackPoint(
+            timeMs = timeMs,
+            normX = normX.coerceIn(0.05f, 0.95f),
+            normY = normY.coerceIn(0.05f, 0.95f)
+        )
+        val nextTrack = if (existing == null) {
+            MotionTrackPath(clipId = clipId, points = listOf(newPt))
+        } else {
+            val pts = (existing.points.filterNot { kotlin.math.abs(it.timeMs - timeMs) <= 80L } + newPt)
+                .sortedBy { it.timeMs }
+            existing.copy(points = pts)
+        }
+        commitEdit("Add tracking point") { state ->
+            TimelineEngine.upsertMotionTrack(state, nextTrack)
+        }
+    }
+
+    fun removeMotionTrack(trackId: String) {
+        commitEdit("Remove motion track") { state ->
+            TimelineEngine.removeMotionTrack(state, trackId)
+        }
+    }
+
+    fun attachTrackToText(textId: String, trackId: String?) {
+        commitEdit("Attach track to text") { state ->
+            state.copy(textOverlays = state.textOverlays.map {
+                if (it.id == textId) it.copy(attachedMotionTrackId = trackId) else it
+            })
+        }
+    }
+
+    fun attachTrackToSticker(stickerId: String, trackId: String?) {
+        commitEdit("Attach track to sticker") { state ->
+            state.copy(stickers = state.stickers.map {
+                if (it.id == stickerId) it.copy(attachedMotionTrackId = trackId) else it
+            })
+        }
+    }
+
+    fun attachTrackToOverlay(overlayId: String, trackId: String?) {
+        commitEdit("Attach track to overlay") { state ->
+            state.copy(
+                videoOverlays = state.videoOverlays.map { if (it.id == overlayId) it.copy(attachedMotionTrackId = trackId) else it },
+                imageOverlays = state.imageOverlays.map { if (it.id == overlayId) it.copy(attachedMotionTrackId = trackId) else it }
+            )
+        }
+    }
+
+    fun addSticker(item: StickerOverlayItem) {
+        commitEdit("Add sticker ${item.label}") { state ->
+            TimelineEngine.addSticker(state, item)
+        }
+        _selectedStickerId.value = item.id
+    }
+
+    fun updateSticker(item: StickerOverlayItem) {
+        commitEdit("Edit sticker") { state ->
+            TimelineEngine.updateSticker(state, item)
+        }
+    }
+
+    fun removeSticker(id: String) {
+        commitEdit("Remove sticker") { state ->
+            TimelineEngine.removeSticker(state, id)
+        }
+        if (_selectedStickerId.value == id) _selectedStickerId.value = null
+    }
+
+    fun saveCustomTextPreset(name: String, item: TextOverlayItem) {
+        viewModelScope.launch {
+            container.projectRepository.saveCustomTextPreset(name, item)
+            _statusBanner.value = "Saved text preset \"$name\"."
+        }
+    }
+
+    fun deleteCustomTextPreset(id: String) {
+        viewModelScope.launch { container.projectRepository.deleteCustomTextPreset(id) }
+    }
+
+    fun importCubeLutUri(uri: Uri, displayName: String) {
+        val clipId = _selectedClipIds.value.firstOrNull() ?: return
+        viewModelScope.launch {
+            val path = CubeLutParser.importCubeToAppStorage(container.appContext, uri, displayName)
+            if (path == null) {
+                _statusBanner.value = "Invalid .cube 3D LUT file."
+                return@launch
+            }
+            commitEdit("Apply LUT $displayName") { state ->
+                TimelineEngine.updateMainClip(state, clipId) {
+                    it.copy(adjustments = it.adjustments.copy(lutName = displayName, lutPath = path))
+                }
+            }
+            _statusBanner.value = "Applied 3D LUT: $displayName"
+        }
+    }
+
+    fun clearCubeLut() {
+        val clipId = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Remove LUT") { state ->
+            TimelineEngine.updateMainClip(state, clipId) {
+                it.copy(adjustments = it.adjustments.copy(lutName = null, lutPath = null))
+            }
+        }
+    }
+
+    fun saveCustomColorPreset(name: String) {
+        val clip = _timeline.value.mainClips.firstOrNull { it.id in _selectedClipIds.value } ?: return
+        viewModelScope.launch {
+            container.projectRepository.saveCustomColorPreset(
+                CustomColorPreset(
+                    name = name.trim().ifEmpty { "My Color Grade" },
+                    filter = clip.filter,
+                    adjustments = clip.adjustments
+                )
+            )
+            _statusBanner.value = "Saved color preset."
+        }
+    }
+
+    fun applyCustomColorPreset(preset: CustomColorPreset) {
+        val clipId = _selectedClipIds.value.firstOrNull() ?: return
+        commitEdit("Apply ${preset.name}") { state ->
+            TimelineEngine.updateMainClip(state, clipId) {
+                it.copy(filter = preset.filter, adjustments = preset.adjustments)
+            }
+        }
+    }
+
+    fun deleteCustomColorPreset(id: String) {
+        viewModelScope.launch { container.projectRepository.deleteCustomColorPreset(id) }
+    }
+
+    fun refreshSpeechCapability() {
+        _speechStatus.value = container.autoSubtitleEngine.checkSpeechCapability()
+    }
+
+    fun detectOfflineSubtitleSlots(style: SubtitleStylePreset) {
+        viewModelScope.launch {
+            val cues = container.autoSubtitleEngine.detectTimedSpeechSlotsOffline(_timeline.value, style)
+            if (cues.isEmpty()) {
+                _statusBanner.value = "No audio track found to detect subtitle slots."
+                return@launch
+            }
+            commitEdit("Detect ${cues.size} subtitle slots") { state ->
+                state.copy(subtitles = (state.subtitles + cues).sortedBy { it.startTimeMs })
+            }
+            _statusBanner.value = "Placed ${cues.size} timed subtitle slots from audio peaks. Edit lines or dictate with mic."
+        }
+    }
+
+    fun startLiveSubtitleDictation(style: SubtitleStylePreset) {
+        val playhead = previewController.playheadMs.value
+        _partialSubtitleText.value = ""
+        container.autoSubtitleEngine.startLiveDictation(
+            startPlayheadMs = playhead,
+            style = style,
+            onPartialText = { _partialSubtitleText.value = it },
+            onFinalCue = { cue ->
+                _partialSubtitleText.value = ""
+                addSubtitleCue(cue)
+            },
+            onError = { err ->
+                _partialSubtitleText.value = ""
+                _statusBanner.value = err
+            },
+            onStateChanged = { listening -> _isDictatingSubtitles.value = listening }
+        )
+    }
+
+    fun stopLiveSubtitleDictation() {
+        container.autoSubtitleEngine.stopDictation()
+        _isDictatingSubtitles.value = false
+        _partialSubtitleText.value = ""
+    }
+
+    fun nudgeSubtitleTiming(cueId: String, deltaStartMs: Long, deltaEndMs: Long) {
+        commitEdit("Adjust subtitle timing") { state ->
+            state.copy(
+                subtitles = state.subtitles.map { cue ->
+                    if (cue.id != cueId) cue
+                    else {
+                        val s = (cue.startTimeMs + deltaStartMs).coerceAtLeast(0L)
+                        val e = (cue.endTimeMs + deltaEndMs).coerceAtLeast(s + 300L)
+                        cue.copy(startTimeMs = s, endTimeMs = e)
+                    }
+                }.sortedBy { it.startTimeMs }
+            )
+        }
+    }
+
+    fun exportBackupToUri(destUri: Uri) {
+        val proj = _project.value?.copy(timeline = _timeline.value) ?: return
+        viewModelScope.launch {
+            val ok = container.backupManager.exportBackupToUri(proj, destUri)
+            _statusBanner.value = if (ok) "Project backup JSON exported." else "Failed to export backup JSON."
+        }
+    }
+
+    fun saveManualSnapshot(reason: String = "Manual Snapshot") {
+        val proj = _project.value?.copy(timeline = _timeline.value) ?: return
+        viewModelScope.launch {
+            container.projectRepository.saveRecoverySnapshot(proj, reason)
+            _statusBanner.value = "Saved recovery snapshot."
+        }
+    }
+
+    fun restoreSnapshot(snapshot: ProjectSnapshotSummary) {
+        commitEdit("Restore snapshot (${snapshot.reason})") { snapshot.timeline }
+        _statusBanner.value = "Restored timeline from snapshot."
+    }
+
+    fun saveAsCustomTemplate(title: String) {
+        val proj = _project.value?.copy(timeline = _timeline.value) ?: return
+        viewModelScope.launch {
+            container.projectRepository.saveCustomTemplate(title, proj)
+            _statusBanner.value = "Saved project as reusable template."
+        }
+    }
+
+    fun scanMissingMedia() {
+        viewModelScope.launch {
+            _missingMediaItems.value = container.backupManager.detectMissingMedia(_timeline.value)
+        }
+    }
+
+    fun relinkMedia(oldUriString: String, newUri: Uri) {
+        viewModelScope.launch {
+            val inspected = container.mediaInspector.inspectUri(newUri)
+            commitEdit("Relink missing media") { state ->
+                container.backupManager.relinkMediaInTimeline(
+                    timeline = state,
+                    oldUriString = oldUriString,
+                    newUriString = inspected?.uriString ?: newUri.toString(),
+                    newDisplayName = inspected?.displayName
+                )
+            }
+            scanMissingMedia()
+            _statusBanner.value = "Media file relinked successfully."
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         container.voiceOverRecorder.stopAndDiscard()
+        container.autoSubtitleEngine.stopDictation()
         previewController.release()
     }
 }

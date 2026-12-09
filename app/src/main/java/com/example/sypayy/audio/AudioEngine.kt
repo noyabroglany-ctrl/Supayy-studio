@@ -30,7 +30,8 @@ class VolumeAndFadeAudioProcessor(
     private val gain: Float = 1.0f,
     private val fadeInMs: Long = 0L,
     private val fadeOutMs: Long = 0L,
-    private val clipDurationMs: Long = 0L
+    private val clipDurationMs: Long = 0L,
+    private val keyframeTracks: List<com.example.sypayy.domain.KeyframeTrack> = emptyList()
 ) : BaseAudioProcessor() {
 
     private var processedFrames: Long = 0L
@@ -62,11 +63,21 @@ class VolumeAndFadeAudioProcessor(
         val totalFrames = (clipDurationMs * sampleRate) / 1000L
         val fadeInFrames = (fadeInMs * sampleRate) / 1000L
         val fadeOutFrames = (fadeOutMs * sampleRate) / 1000L
+        val hasVolKeyframes = keyframeTracks.any { it.property == com.example.sypayy.domain.KeyframeProperty.VOLUME }
 
         if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
             while (inputBuffer.remaining() >= 2 * channels) {
                 val envelope = computeEnvelope(processedFrames, totalFrames, fadeInFrames, fadeOutFrames)
-                val effectiveGain = (gain * envelope).coerceIn(0f, 2.0f)
+                val baseGain = if (hasVolKeyframes) {
+                    val timeMs = (processedFrames * 1000L) / sampleRate
+                    com.example.sypayy.keyframe.KeyframeEvaluator.evaluate(
+                        keyframeTracks,
+                        com.example.sypayy.domain.KeyframeProperty.VOLUME,
+                        timeMs,
+                        gain
+                    )
+                } else gain
+                val effectiveGain = (baseGain * envelope).coerceIn(0f, 2.0f)
                 repeat(channels) {
                     val sample = inputBuffer.short.toFloat()
                     val scaled = (sample * effectiveGain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
@@ -77,7 +88,16 @@ class VolumeAndFadeAudioProcessor(
         } else {
             while (inputBuffer.remaining() >= 4 * channels) {
                 val envelope = computeEnvelope(processedFrames, totalFrames, fadeInFrames, fadeOutFrames)
-                val effectiveGain = (gain * envelope).coerceIn(0f, 2.0f)
+                val baseGain = if (hasVolKeyframes) {
+                    val timeMs = (processedFrames * 1000L) / sampleRate
+                    com.example.sypayy.keyframe.KeyframeEvaluator.evaluate(
+                        keyframeTracks,
+                        com.example.sypayy.domain.KeyframeProperty.VOLUME,
+                        timeMs,
+                        gain
+                    )
+                } else gain
+                val effectiveGain = (baseGain * envelope).coerceIn(0f, 2.0f)
                 repeat(channels) {
                     val sample = inputBuffer.float
                     outputBuffer.putFloat((sample * effectiveGain).coerceIn(-1.0f, 1.0f))

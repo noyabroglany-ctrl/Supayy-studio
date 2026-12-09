@@ -41,15 +41,20 @@ import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CallSplit
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Filter
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Gradient
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.MusicNote
@@ -62,6 +67,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
@@ -103,12 +109,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -126,13 +134,22 @@ import com.example.sypayy.domain.AspectRatioPreset
 import com.example.sypayy.domain.AudioClip
 import com.example.sypayy.domain.AudioTrackCategory
 import com.example.sypayy.domain.CropRect
+import com.example.sypayy.domain.KeyframeProperty
+import com.example.sypayy.domain.MaskShape
+import com.example.sypayy.domain.MotionTrackPath
 import com.example.sypayy.domain.OverlayClip
+import com.example.sypayy.domain.StickerOverlayItem
+import com.example.sypayy.domain.StickerSourceType
 import com.example.sypayy.domain.TextOverlayItem
 import com.example.sypayy.domain.TimelineState
 import com.example.sypayy.domain.TransitionSpec
 import com.example.sypayy.domain.TransitionType
 import com.example.sypayy.domain.VideoClip
 import com.example.sypayy.filters.ColorGradeEngine
+import com.example.sypayy.keyframe.KeyframeEvaluator
+import com.example.sypayy.keyframe.MotionTrackerEngine
+import com.example.sypayy.stickers.BuiltInStickerLibrary
+import com.example.sypayy.stickers.StickerAnimationEvaluator
 import com.example.sypayy.text.TextAnimationEvaluator
 import com.example.sypayy.timeline.TimelineEngine
 import com.example.sypayy.ui.viewmodel.EditorViewModel
@@ -161,7 +178,20 @@ import com.example.ui.theme.TrackVoiceColor
 import kotlin.math.roundToInt
 
 private enum class EditorSheetMode {
-    NONE, TRIM, SPEED, TRANSFORM, TRANSITION, ASPECT, PIP_EDITOR, AI_ASSISTANT
+    NONE,
+    TRIM,
+    SPEED,
+    KEYFRAMES,
+    TRANSFORM,
+    TRANSITION,
+    ASPECT,
+    PIP_EDITOR,
+    CHROMA_KEY,
+    MASK,
+    MOTION_TRACK,
+    STICKERS,
+    PROJECT_RECOVERY,
+    AI_ASSISTANT
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -197,6 +227,11 @@ fun MainEditorScreen(
     val timeline by editorViewModel.timeline.collectAsStateWithLifecycle()
     val selectedClipIds by editorViewModel.selectedClipIds.collectAsStateWithLifecycle()
     val selectedOverlayId by editorViewModel.selectedOverlayId.collectAsStateWithLifecycle()
+    val selectedStickerId by editorViewModel.selectedStickerId.collectAsStateWithLifecycle()
+    val copiedKeyframeTrack by editorViewModel.copiedKeyframeTrack.collectAsStateWithLifecycle()
+    val isTrackingMotion by editorViewModel.isTrackingMotion.collectAsStateWithLifecycle()
+    val missingMediaItems by editorViewModel.missingMediaItems.collectAsStateWithLifecycle()
+    val projectSnapshots by editorViewModel.projectSnapshots.collectAsStateWithLifecycle()
     val canUndo by editorViewModel.canUndo.collectAsStateWithLifecycle()
     val canRedo by editorViewModel.canRedo.collectAsStateWithLifecycle()
     val zoomScale by editorViewModel.zoomScale.collectAsStateWithLifecycle()
@@ -221,6 +256,8 @@ fun MainEditorScreen(
     var multiSelectMode by remember { mutableStateOf(false) }
 
     val selectedClip = timeline.mainClips.firstOrNull { it.id in selectedClipIds }
+    val selectedOverlay = (timeline.imageOverlays + timeline.videoOverlays)
+        .firstOrNull { it.id == selectedOverlayId }
     val activeClipAtPlayhead = timeline.mainClips.firstOrNull {
         playheadMs in it.timelineStartMs..it.timelineEndMs
     } ?: selectedClip ?: timeline.mainClips.firstOrNull()
@@ -276,6 +313,19 @@ fun MainEditorScreen(
                         Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
                     }
                     IconButton(
+                        onClick = {
+                            editorViewModel.scanMissingMedia()
+                            sheetMode = EditorSheetMode.PROJECT_RECOVERY
+                        },
+                        modifier = Modifier.testTag("recovery_button")
+                    ) {
+                        Icon(
+                            Icons.Default.History,
+                            contentDescription = "Project Recovery & Backup",
+                            tint = if (missingMediaItems.isNotEmpty()) StudioError else StudioCyan
+                        )
+                    }
+                    IconButton(
                         onClick = { sheetMode = EditorSheetMode.AI_ASSISTANT },
                         modifier = Modifier.testTag("ai_assist_button")
                     ) {
@@ -301,18 +351,32 @@ fun MainEditorScreen(
         bottomBar = {
             EditorBottomToolDock(
                 hasSelectedClip = selectedClip != null,
+                hasSelectedOverlay = selectedOverlay != null,
                 onAddMedia = { onOpenMediaImport(false) },
                 onTrim = { if (selectedClip != null) sheetMode = EditorSheetMode.TRIM },
                 onSplit = { editorViewModel.splitAtPlayhead() },
                 onSpeed = { if (selectedClip != null) sheetMode = EditorSheetMode.SPEED },
+                onKeyframes = { if (selectedClip != null) sheetMode = EditorSheetMode.KEYFRAMES },
                 onTransform = { if (selectedClip != null) sheetMode = EditorSheetMode.TRANSFORM },
                 onAudio = onOpenAudioStudio,
                 onText = onOpenTextEditor,
+                onStickers = { sheetMode = EditorSheetMode.STICKERS },
                 onFilters = onOpenFilters,
                 onEffects = onOpenEffects,
+                onChroma = {
+                    if (selectedOverlay != null || selectedClip != null) sheetMode = EditorSheetMode.CHROMA_KEY
+                },
+                onMask = {
+                    if (selectedOverlay != null || selectedClip != null) sheetMode = EditorSheetMode.MASK
+                },
+                onMotionTrack = { if (selectedClip != null) sheetMode = EditorSheetMode.MOTION_TRACK },
                 onTransitions = { if (selectedClip != null) sheetMode = EditorSheetMode.TRANSITION },
                 onOverlay = { onOpenMediaImport(true) },
                 onAspect = { sheetMode = EditorSheetMode.ASPECT },
+                onRecovery = {
+                    editorViewModel.scanMissingMedia()
+                    sheetMode = EditorSheetMode.PROJECT_RECOVERY
+                },
                 onAi = { sheetMode = EditorSheetMode.AI_ASSISTANT }
             )
         }
@@ -377,10 +441,19 @@ fun MainEditorScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else if (activeClipAtPlayhead != null) {
+                            val clipLocalMs = (playheadMs - activeClipAtPlayhead.timelineStartMs).coerceAtLeast(0L)
+                            val kfTracks = activeClipAtPlayhead.keyframeTracks
+                            val kfScale = KeyframeEvaluator.evaluate(kfTracks, KeyframeProperty.SCALE, clipLocalMs, activeClipAtPlayhead.scale)
+                            val kfRot = KeyframeEvaluator.evaluate(kfTracks, KeyframeProperty.ROTATION, clipLocalMs, activeClipAtPlayhead.rotationDegrees.toFloat())
+                            val kfAlpha = KeyframeEvaluator.evaluate(kfTracks, KeyframeProperty.OPACITY, clipLocalMs, activeClipAtPlayhead.opacity)
+                            val kfPosX = KeyframeEvaluator.evaluate(kfTracks, KeyframeProperty.POS_X, clipLocalMs, activeClipAtPlayhead.posX)
+                            val kfPosY = KeyframeEvaluator.evaluate(kfTracks, KeyframeProperty.POS_Y, clipLocalMs, activeClipAtPlayhead.posY)
                             val cm = ColorGradeEngine.buildComposeColorMatrix(
-                                activeClipAtPlayhead.filter,
-                                activeClipAtPlayhead.adjustments,
-                                activeClipAtPlayhead.effects
+                                filter = activeClipAtPlayhead.filter,
+                                adj = activeClipAtPlayhead.adjustments,
+                                effects = activeClipAtPlayhead.effects,
+                                clipLocalMs = clipLocalMs,
+                                keyframeTracks = kfTracks
                             )
                             AsyncImage(
                                 model = Uri.parse(activeClipAtPlayhead.uriString),
@@ -390,9 +463,12 @@ fun MainEditorScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        rotationZ = activeClipAtPlayhead.rotationDegrees.toFloat()
-                                        scaleX = (if (activeClipAtPlayhead.flipHorizontal) -1f else 1f) * activeClipAtPlayhead.scale
-                                        scaleY = (if (activeClipAtPlayhead.flipVertical) -1f else 1f) * activeClipAtPlayhead.scale
+                                        alpha = kfAlpha.coerceIn(0f, 1f)
+                                        rotationZ = kfRot
+                                        scaleX = (if (activeClipAtPlayhead.flipHorizontal) -1f else 1f) * kfScale
+                                        scaleY = (if (activeClipAtPlayhead.flipVertical) -1f else 1f) * kfScale
+                                        translationX = (kfPosX - 0.5f) * size.width
+                                        translationY = (kfPosY - 0.5f) * size.height
                                     }
                             )
                         }
@@ -402,8 +478,13 @@ fun MainEditorScreen(
                             playheadMs in it.timelineStartMs..it.timelineEndMs
                         }
                         activeOverlays.forEach { overlay ->
+                            val track = overlay.attachedMotionTrackId?.let { tid ->
+                                timeline.motionTracks.firstOrNull { it.id == tid }
+                            }
                             PipOverlayPreviewItem(
                                 overlay = overlay,
+                                playheadMs = playheadMs,
+                                motionTrack = track,
                                 isSelected = overlay.id == selectedOverlayId,
                                 onSelect = {
                                     editorViewModel.selectOverlayClip(overlay.id)
@@ -412,13 +493,35 @@ fun MainEditorScreen(
                             )
                         }
 
+                        // Live Animated Stickers at current playhead
+                        timeline.stickers.filter {
+                            playheadMs in it.timelineStartMs..it.timelineEndMs
+                        }.forEach { sticker ->
+                            val track = sticker.attachedMotionTrackId?.let { tid ->
+                                timeline.motionTracks.firstOrNull { it.id == tid }
+                            }
+                            LiveStickerPreviewItem(
+                                item = sticker,
+                                playheadMs = playheadMs,
+                                motionTrack = track,
+                                onClick = {
+                                    editorViewModel.selectSticker(sticker.id)
+                                    sheetMode = EditorSheetMode.STICKERS
+                                }
+                            )
+                        }
+
                         // Live Animated Text Overlays at current playhead
                         timeline.textOverlays.filter {
                             playheadMs in it.timelineStartMs..it.timelineEndMs
                         }.forEach { textItem ->
+                            val track = textItem.attachedMotionTrackId?.let { tid ->
+                                timeline.motionTracks.firstOrNull { it.id == tid }
+                            }
                             LiveTextPreviewItem(
                                 item = textItem,
                                 playheadMs = playheadMs,
+                                motionTrack = track,
                                 onClick = onOpenTextEditor
                             )
                         }
@@ -512,13 +615,14 @@ fun MainEditorScreen(
                 }
             }
 
-            // 3. Multi-Track Timeline Workspace (Tracks A–G + Subtitles)
+            // 3. Multi-Track Timeline Workspace (Tracks A–G + Stickers + Subtitles)
             MultiTrackTimelinePanel(
                 timeline = timeline,
                 playheadMs = playheadMs,
                 zoomScale = zoomScale,
                 snapEnabled = prefs.snapToBoundaries,
                 selectedClipIds = selectedClipIds,
+                selectedStickerId = selectedStickerId,
                 multiSelectMode = multiSelectMode,
                 onToggleMultiSelect = { multiSelectMode = !multiSelectMode },
                 onScrubToMs = { rawMs ->
@@ -546,6 +650,10 @@ fun MainEditorScreen(
                     editorViewModel.selectOverlayClip(overlayId)
                     sheetMode = EditorSheetMode.PIP_EDITOR
                 },
+                onSelectSticker = { stickerId ->
+                    editorViewModel.selectSticker(stickerId)
+                    sheetMode = EditorSheetMode.STICKERS
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(0.54f)
@@ -570,12 +678,30 @@ fun MainEditorScreen(
                     )
                 }
                 EditorSheetMode.SPEED -> selectedClip?.let { clip ->
-                    SpeedControlSheet(
-                        currentSpeed = clip.speed,
-                        onSelectSpeed = { spd ->
+                    SpeedCurveEditorSheet(
+                        clip = clip,
+                        onSelectNormalSpeed = { spd ->
                             editorViewModel.setClipSpeed(spd)
-                            sheetMode = EditorSheetMode.NONE
-                        }
+                            editorViewModel.setClipSpeedPreset(com.example.sypayy.domain.SpeedCurvePreset.NORMAL)
+                        },
+                        onSelectCurvePreset = editorViewModel::setClipSpeedPreset,
+                        onUpsertPoint = editorViewModel::upsertSpeedCurvePoint,
+                        onRemovePoint = editorViewModel::removeSpeedCurvePoint,
+                        onToggleReverse = editorViewModel::toggleReverseClip
+                    )
+                }
+                EditorSheetMode.KEYFRAMES -> selectedClip?.let { clip ->
+                    KeyframeEditorSheet(
+                        clip = clip,
+                        playheadMs = playheadMs,
+                        hasCopiedTrack = copiedKeyframeTrack != null,
+                        onAddOrUpdateKeyframe = editorViewModel::addOrUpdateClipKeyframe,
+                        onDeleteKeyframe = editorViewModel::deleteClipKeyframe,
+                        onMoveKeyframe = editorViewModel::moveClipKeyframe,
+                        onChangeInterpolation = editorViewModel::updateClipKeyframeInterpolation,
+                        onCopyTrack = editorViewModel::copyClipKeyframeTrack,
+                        onPasteTrack = editorViewModel::pasteKeyframeTrackToSelectedClip,
+                        onSeekToMs = editorViewModel.previewController::seekTo
                     )
                 }
                 EditorSheetMode.TRANSFORM -> selectedClip?.let { clip ->
@@ -620,20 +746,105 @@ fun MainEditorScreen(
                     )
                 }
                 EditorSheetMode.PIP_EDITOR -> {
-                    val overlay = (timeline.imageOverlays + timeline.videoOverlays)
-                        .firstOrNull { it.id == selectedOverlayId }
-                    if (overlay != null) {
+                    if (selectedOverlay != null) {
                         PipOverlayEditorSheet(
-                            overlay = overlay,
+                            overlay = selectedOverlay,
                             onUpdate = editorViewModel::updateOverlay,
+                            onOpenChroma = { sheetMode = EditorSheetMode.CHROMA_KEY },
+                            onOpenMask = { sheetMode = EditorSheetMode.MASK },
                             onDelete = {
-                                editorViewModel.removeOverlay(overlay.id)
+                                editorViewModel.removeOverlay(selectedOverlay.id)
                                 sheetMode = EditorSheetMode.NONE
                             }
                         )
                     } else {
                         Text("Select an overlay clip on Track B/C to edit PIP settings.", modifier = Modifier.padding(20.dp))
                     }
+                }
+                EditorSheetMode.CHROMA_KEY -> {
+                    val targetOverlay = selectedOverlay
+                    if (targetOverlay != null) {
+                        ChromaKeyEditorSheet(
+                            title = targetOverlay.name,
+                            initialConfig = targetOverlay.chromaKey,
+                            onApply = { cfg -> editorViewModel.updateOverlayChromaKey(targetOverlay.id, cfg) }
+                        )
+                    } else if (selectedClip != null) {
+                        ChromaKeyEditorSheet(
+                            title = selectedClip.name,
+                            initialConfig = selectedClip.chromaKey,
+                            onApply = editorViewModel::updateClipChromaKey
+                        )
+                    }
+                }
+                EditorSheetMode.MASK -> {
+                    val targetOverlay = selectedOverlay
+                    if (targetOverlay != null) {
+                        MaskEditorSheet(
+                            title = targetOverlay.name,
+                            initialMask = targetOverlay.mask,
+                            playheadMs = playheadMs,
+                            onApplyMask = { mask -> editorViewModel.updateOverlayMask(targetOverlay.id, mask) },
+                            onKeyframeMaskAtPlayhead = { prop, timeMs, value, interp ->
+                                val localMs = (timeMs - targetOverlay.timelineStartMs).coerceIn(0L, targetOverlay.durationMs)
+                                val updatedTracks = KeyframeEvaluator.upsertKeyframe(
+                                    targetOverlay.keyframeTracks, prop, localMs, value, interp
+                                )
+                                editorViewModel.updateOverlay(targetOverlay.copy(keyframeTracks = updatedTracks))
+                            }
+                        )
+                    } else if (selectedClip != null) {
+                        MaskEditorSheet(
+                            title = selectedClip.name,
+                            initialMask = selectedClip.mask,
+                            playheadMs = playheadMs,
+                            onApplyMask = editorViewModel::updateClipMask,
+                            onKeyframeMaskAtPlayhead = editorViewModel::addOrUpdateClipKeyframe
+                        )
+                    }
+                }
+                EditorSheetMode.MOTION_TRACK -> selectedClip?.let { clip ->
+                    MotionTrackingSheet(
+                        clip = clip,
+                        playheadMs = playheadMs,
+                        isTracking = isTrackingMotion,
+                        motionTracks = timeline.motionTracks,
+                        texts = timeline.textOverlays,
+                        stickers = timeline.stickers,
+                        overlays = timeline.imageOverlays + timeline.videoOverlays,
+                        onAutoTrack = editorViewModel::runAutoMotionTrack,
+                        onAddManualPoint = editorViewModel::addManualMotionTrackPoint,
+                        onRemoveTrack = editorViewModel::removeMotionTrack,
+                        onAttachText = editorViewModel::attachTrackToText,
+                        onAttachSticker = editorViewModel::attachTrackToSticker,
+                        onAttachOverlay = editorViewModel::attachTrackToOverlay
+                    )
+                }
+                EditorSheetMode.STICKERS -> {
+                    StickerStudioSheet(
+                        playheadMs = playheadMs,
+                        stickers = timeline.stickers,
+                        selectedStickerId = selectedStickerId,
+                        onSelectSticker = editorViewModel::selectSticker,
+                        onAddSticker = editorViewModel::addSticker,
+                        onUpdateSticker = editorViewModel::updateSticker,
+                        onDeleteSticker = editorViewModel::removeSticker
+                    )
+                }
+                EditorSheetMode.PROJECT_RECOVERY -> {
+                    ProjectManagementSheet(
+                        projectName = project?.name ?: "Sypayy Edit",
+                        snapshots = projectSnapshots,
+                        missingMedia = missingMediaItems,
+                        onSaveSnapshot = { editorViewModel.saveManualSnapshot("Manual Recovery Point") },
+                        onRestoreSnapshot = { snap ->
+                            editorViewModel.restoreSnapshot(snap)
+                            sheetMode = EditorSheetMode.NONE
+                        },
+                        onExportBackupJson = editorViewModel::exportBackupToUri,
+                        onSaveAsTemplate = editorViewModel::saveAsCustomTemplate,
+                        onRelinkMedia = editorViewModel::relinkMedia
+                    )
                 }
                 EditorSheetMode.AI_ASSISTANT -> {
                     AiAssistantSheet(
@@ -659,6 +870,7 @@ private fun MultiTrackTimelinePanel(
     zoomScale: Float,
     snapEnabled: Boolean,
     selectedClipIds: Set<String>,
+    selectedStickerId: String?,
     multiSelectMode: Boolean,
     onToggleMultiSelect: () -> Unit,
     onScrubToMs: (Long) -> Unit,
@@ -667,6 +879,7 @@ private fun MultiTrackTimelinePanel(
     onSelectAudio: (String) -> Unit,
     onSelectText: (String) -> Unit,
     onSelectOverlay: (String) -> Unit,
+    onSelectSticker: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pxPerSec = 56.dp * zoomScale
@@ -790,8 +1003,23 @@ private fun MultiTrackTimelinePanel(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = StudioCyan
                                         )
-                                        if (clip.speed != 1.0f) {
+                                        if (clip.speedCurve.size >= 2) {
+                                            Text("CURVE", style = MaterialTheme.typography.labelSmall, color = TrackTextColor)
+                                        } else if (clip.speed != 1.0f) {
                                             Text("${clip.speed}x", style = MaterialTheme.typography.labelSmall, color = TrackTextColor)
+                                        }
+                                        val kfCount = clip.keyframeTracks.sumOf { it.keyframes.size }
+                                        if (kfCount > 0) {
+                                            Text("◆$kfCount", style = MaterialTheme.typography.labelSmall, color = StudioCyan)
+                                        }
+                                        if (clip.chromaKey.enabled) {
+                                            Text("KEY", style = MaterialTheme.typography.labelSmall, color = TrackImageColor)
+                                        }
+                                        if (clip.mask.shape != MaskShape.NONE) {
+                                            Text("MASK", style = MaterialTheme.typography.labelSmall, color = TrackOverlayColor)
+                                        }
+                                        if (clip.adjustments.lutPath != null) {
+                                            Text("LUT", style = MaterialTheme.typography.labelSmall, color = TrackTextColor)
                                         }
                                     }
                                 }
@@ -845,7 +1073,50 @@ private fun MultiTrackTimelinePanel(
                                         .padding(horizontal = 6.dp),
                                     contentAlignment = Alignment.CenterStart
                                 ) {
-                                    Text(ov.name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(ov.name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                        if (ov.chromaKey.enabled || ov.chromaKeyEnabled) {
+                                            Text("KEY", style = MaterialTheme.typography.labelSmall, color = StudioCyan)
+                                        }
+                                        if (ov.mask.shape != MaskShape.NONE) {
+                                            Text("MASK", style = MaterialTheme.typography.labelSmall, color = TrackTextColor)
+                                        }
+                                        if (ov.keyframeTracks.isNotEmpty()) {
+                                            Text("◆", style = MaterialTheme.typography.labelSmall, color = StudioCyan)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Track S: Stickers & Motion Graphics
+                    if (timeline.stickers.isNotEmpty()) {
+                        TrackLabelRow("S • STICKERS & GRAPHICS", TrackImageColor)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(StudioSurface)
+                        ) {
+                            timeline.stickers.forEach { st ->
+                                val startDp = ((st.timelineStartMs / 1000f) * pxPerSec.value).dp
+                                val widthDp = ((st.durationMs / 1000f) * pxPerSec.value).dp.coerceAtLeast(44.dp)
+                                val isSel = st.id == selectedStickerId
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = startDp)
+                                        .width(widthDp)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(TrackImageColor.copy(alpha = if (isSel) 0.4f else 0.22f))
+                                        .border(if (isSel) 2.dp else 1.dp, if (isSel) StudioCyan else TrackImageColor, RoundedCornerShape(6.dp))
+                                        .clickable { onSelectSticker(st.id) }
+                                        .padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(st.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                 }
                             }
                         }
@@ -935,7 +1206,10 @@ private fun MultiTrackTimelinePanel(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     Text(
-                                        text = "${audio.name} (${(audio.volume * 100).roundToInt()}%)",
+                                        text = buildString {
+                                            append("${audio.name} (${(audio.volume * 100).roundToInt()}%)")
+                                            if (audio.keyframeTracks.isNotEmpty()) append(" ◆")
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White,
                                         maxLines = 1
@@ -951,7 +1225,7 @@ private fun MultiTrackTimelinePanel(
                     modifier = Modifier
                         .offset { IntOffset(playheadX, 0) }
                         .width(2.dp)
-                        .height(260.dp)
+                        .height(340.dp)
                         .background(StudioCyan)
                 )
             }
@@ -990,21 +1264,37 @@ fun WaveformBarCanvas(peaks: List<Float>, color: Color, modifier: Modifier = Mod
 @Composable
 private fun PipOverlayPreviewItem(
     overlay: OverlayClip,
+    playheadMs: Long,
+    motionTrack: MotionTrackPath?,
     isSelected: Boolean,
     onSelect: () -> Unit
 ) {
+    val tracked = MotionTrackerEngine.evaluatePosition(motionTrack, playheadMs)
+    val itemLocalMs = (playheadMs - overlay.timelineStartMs).coerceAtLeast(0L)
+    val px = KeyframeEvaluator.evaluate(overlay.keyframeTracks, KeyframeProperty.POS_X, itemLocalMs, tracked?.first ?: overlay.posX)
+    val py = KeyframeEvaluator.evaluate(overlay.keyframeTracks, KeyframeProperty.POS_Y, itemLocalMs, tracked?.second ?: overlay.posY)
+    val alpha = KeyframeEvaluator.evaluate(overlay.keyframeTracks, KeyframeProperty.OPACITY, itemLocalMs, overlay.opacity)
+    val rot = KeyframeEvaluator.evaluate(overlay.keyframeTracks, KeyframeProperty.ROTATION, itemLocalMs, overlay.rotationDegrees)
+    val scale = KeyframeEvaluator.evaluate(overlay.keyframeTracks, KeyframeProperty.SCALE, itemLocalMs, 1f)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(8.dp)
+            .padding(8.dp),
+        contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .align(Alignment.TopEnd)
                 .fillMaxWidth(overlay.widthFraction.coerceIn(0.18f, 0.7f))
                 .aspectRatio(1f)
-                .alpha(overlay.opacity)
-                .rotate(overlay.rotationDegrees)
+                .graphicsLayer {
+                    this.alpha = alpha.coerceIn(0f, 1f)
+                    this.scaleX = scale
+                    this.scaleY = scale
+                    this.rotationZ = rot
+                    translationX = (px - 0.5f) * 180f
+                    translationY = (py - 0.5f) * 180f
+                }
                 .clip(RoundedCornerShape(overlay.cornerRadiusDp.dp))
                 .border(
                     width = if (isSelected) 2.dp else overlay.borderWidthDp.dp,
@@ -1019,6 +1309,92 @@ private fun PipOverlayPreviewItem(
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
             )
+            if (overlay.chromaKey.enabled || overlay.mask.shape != MaskShape.NONE) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xAA101014))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = buildString {
+                            if (overlay.chromaKey.enabled) append("KEY ")
+                            if (overlay.mask.shape != MaskShape.NONE) append(overlay.mask.shape.label)
+                        }.trim(),
+                        color = StudioCyan,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveStickerPreviewItem(
+    item: StickerOverlayItem,
+    playheadMs: Long,
+    motionTrack: MotionTrackPath?,
+    onClick: () -> Unit
+) {
+    val anim = StickerAnimationEvaluator.evaluate(item, playheadMs)
+    if (anim.alpha <= 0.01f) return
+    val tracked = MotionTrackerEngine.evaluatePosition(motionTrack, playheadMs)
+    val itemLocalMs = (playheadMs - item.timelineStartMs).coerceAtLeast(0L)
+    val px = KeyframeEvaluator.evaluate(item.keyframeTracks, KeyframeProperty.POS_X, itemLocalMs, tracked?.first ?: item.posX)
+    val py = KeyframeEvaluator.evaluate(item.keyframeTracks, KeyframeProperty.POS_Y, itemLocalMs, tracked?.second ?: item.posY)
+    val kfScale = KeyframeEvaluator.evaluate(item.keyframeTracks, KeyframeProperty.SCALE, itemLocalMs, item.scale)
+    val kfRot = KeyframeEvaluator.evaluate(item.keyframeTracks, KeyframeProperty.ROTATION, itemLocalMs, item.rotationDegrees)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .graphicsLayer {
+                    alpha = anim.alpha.coerceIn(0f, 1f)
+                    scaleX = kfScale * anim.scale
+                    scaleY = kfScale * anim.scale
+                    rotationZ = kfRot + anim.rotationOffsetDeg
+                    translationX = (px - 0.5f) * 200f
+                    translationY = ((py + anim.offsetYFraction) - 0.5f) * 200f
+                }
+                .clickable(onClick = onClick)
+        ) {
+            when (item.sourceType) {
+                StickerSourceType.BUILT_IN_BADGE -> {
+                    val badge = BuiltInStickerLibrary.findBadge(item.assetKey) ?: BuiltInStickerLibrary.badgePresets.first()
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(badge.startColorHex.toInt()), Color(badge.endColorHex.toInt()))
+                                )
+                            )
+                            .border(1.dp, Color(0xAAFFFFFF), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(badge.badgeText, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+                StickerSourceType.EMOJI -> {
+                    Text(item.emoji.ifBlank { "✨" }, fontSize = 34.sp)
+                }
+                StickerSourceType.CUSTOM_IMAGE -> {
+                    AsyncImage(
+                        model = item.customUriString?.let { Uri.parse(it) },
+                        contentDescription = item.label,
+                        modifier = Modifier.size(64.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+            }
         }
     }
 }
@@ -1027,10 +1403,18 @@ private fun PipOverlayPreviewItem(
 private fun LiveTextPreviewItem(
     item: TextOverlayItem,
     playheadMs: Long,
+    motionTrack: MotionTrackPath?,
     onClick: () -> Unit
 ) {
     val anim = TextAnimationEvaluator.evaluate(item, playheadMs)
     if (anim.alpha <= 0.01f) return
+    val tracked = MotionTrackerEngine.evaluatePosition(motionTrack, playheadMs)
+    val itemLocalMs = (playheadMs - item.timelineStartMs).coerceAtLeast(0L)
+    val px = KeyframeEvaluator.evaluate(item.keyframeTracks, KeyframeProperty.POS_X, itemLocalMs, tracked?.first ?: item.posX)
+    val py = KeyframeEvaluator.evaluate(item.keyframeTracks, KeyframeProperty.POS_Y, itemLocalMs, tracked?.second ?: item.posY)
+    val kfScale = KeyframeEvaluator.evaluate(item.keyframeTracks, KeyframeProperty.SCALE, itemLocalMs, item.scale)
+    val kfRot = KeyframeEvaluator.evaluate(item.keyframeTracks, KeyframeProperty.ROTATION, itemLocalMs, item.rotationDegrees)
+
     val fontFamily = when (item.font) {
         com.example.sypayy.domain.TextFontOption.SPACE_GROTESK -> SpaceGroteskFontFamily
         com.example.sypayy.domain.TextFontOption.INTER -> InterFontFamily
@@ -1049,23 +1433,44 @@ private fun LiveTextPreviewItem(
             modifier = Modifier
                 .graphicsLayer {
                     alpha = anim.alpha
-                    scaleX = item.scale * anim.scale
-                    scaleY = item.scale * anim.scale
-                    rotationZ = item.rotationDegrees
-                    translationY = anim.offsetYFraction * 200f
+                    scaleX = kfScale * anim.scale
+                    scaleY = kfScale * anim.scale
+                    rotationZ = kfRot
+                    translationX = ((px - 0.5f) + anim.offsetXFraction) * 200f
+                    translationY = ((py - 0.5f) + anim.offsetYFraction) * 200f
                 }
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(item.backgroundColorHex.toInt()))
                 .clickable(onClick = onClick)
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
-            Text(
-                text = anim.visibleText,
+            val baseStyle = TextStyle(
                 fontFamily = fontFamily,
                 fontSize = (item.fontSizeSp * 0.78f).sp,
-                color = Color(item.textColorHex.toInt()),
-                letterSpacing = item.letterSpacingSp.sp
+                letterSpacing = item.letterSpacingSp.sp,
+                shadow = if (item.neonGlowEnabled) {
+                    Shadow(color = Color(item.neonGlowColorHex.toInt()), blurRadius = 20f)
+                } else null
             )
+            if (item.animatedGradientEnabled) {
+                Text(
+                    text = anim.visibleText,
+                    style = baseStyle.copy(
+                        brush = Brush.linearGradient(
+                            listOf(
+                                Color(item.gradientStartColorHex.toInt()),
+                                Color(item.gradientEndColorHex.toInt())
+                            )
+                        )
+                    )
+                )
+            } else {
+                Text(
+                    text = anim.visibleText,
+                    style = baseStyle,
+                    color = Color(item.textColorHex.toInt())
+                )
+            }
         }
     }
 }
@@ -1073,18 +1478,25 @@ private fun LiveTextPreviewItem(
 @Composable
 private fun EditorBottomToolDock(
     hasSelectedClip: Boolean,
+    hasSelectedOverlay: Boolean,
     onAddMedia: () -> Unit,
     onTrim: () -> Unit,
     onSplit: () -> Unit,
     onSpeed: () -> Unit,
+    onKeyframes: () -> Unit,
     onTransform: () -> Unit,
     onAudio: () -> Unit,
     onText: () -> Unit,
+    onStickers: () -> Unit,
     onFilters: () -> Unit,
     onEffects: () -> Unit,
+    onChroma: () -> Unit,
+    onMask: () -> Unit,
+    onMotionTrack: () -> Unit,
     onTransitions: () -> Unit,
     onOverlay: () -> Unit,
     onAspect: () -> Unit,
+    onRecovery: () -> Unit,
     onAi: () -> Unit
 ) {
     LazyRow(
@@ -1100,14 +1512,20 @@ private fun EditorBottomToolDock(
         item { ToolDockButton("Trim", Icons.Default.ContentCut, enabled = hasSelectedClip, onClick = onTrim, testTag = "tool_trim") }
         item { ToolDockButton("Split", Icons.Default.CallSplit, enabled = hasSelectedClip, onClick = onSplit, testTag = "tool_split") }
         item { ToolDockButton("Speed", Icons.Default.Speed, enabled = hasSelectedClip, onClick = onSpeed, testTag = "tool_speed") }
+        item { ToolDockButton("Keyframe", Icons.Default.Timeline, enabled = hasSelectedClip, onClick = onKeyframes, testTag = "tool_keyframes") }
         item { ToolDockButton("Transform", Icons.Default.Crop, enabled = hasSelectedClip, onClick = onTransform, testTag = "tool_transform") }
         item { ToolDockButton("Audio", Icons.Default.MusicNote, onClick = onAudio, testTag = "tool_audio") }
         item { ToolDockButton("Text/SRT", Icons.Default.TextFields, onClick = onText, testTag = "tool_text") }
+        item { ToolDockButton("Stickers", Icons.Default.EmojiEmotions, onClick = onStickers, testTag = "tool_stickers") }
         item { ToolDockButton("Filters", Icons.Default.Filter, enabled = hasSelectedClip, onClick = onFilters, testTag = "tool_filters") }
         item { ToolDockButton("Effects", Icons.Default.AutoFixHigh, enabled = hasSelectedClip, onClick = onEffects, testTag = "tool_effects") }
+        item { ToolDockButton("Chroma", Icons.Default.Gradient, enabled = hasSelectedClip || hasSelectedOverlay, onClick = onChroma, testTag = "tool_chroma") }
+        item { ToolDockButton("Mask", Icons.Default.CropFree, enabled = hasSelectedClip || hasSelectedOverlay, onClick = onMask, testTag = "tool_mask") }
+        item { ToolDockButton("Track", Icons.Default.CenterFocusStrong, enabled = hasSelectedClip, onClick = onMotionTrack, testTag = "tool_track") }
         item { ToolDockButton("Transition", Icons.Default.SwapHoriz, enabled = hasSelectedClip, onClick = onTransitions, testTag = "tool_transition") }
         item { ToolDockButton("Overlay", Icons.Default.Layers, onClick = onOverlay, testTag = "tool_overlay") }
         item { ToolDockButton("Ratio", Icons.Default.AspectRatio, onClick = onAspect, testTag = "tool_ratio") }
+        item { ToolDockButton("Recovery", Icons.Default.History, onClick = onRecovery, testTag = "tool_recovery") }
         item { ToolDockButton("AI Assist", Icons.Default.AutoAwesome, onClick = onAi, testTag = "tool_ai") }
     }
 }
@@ -1335,6 +1753,8 @@ private fun AspectRatioSheet(
 private fun PipOverlayEditorSheet(
     overlay: OverlayClip,
     onUpdate: (OverlayClip) -> Unit,
+    onOpenChroma: () -> Unit,
+    onOpenMask: () -> Unit,
     onDelete: () -> Unit
 ) {
     var widthFrac by remember(overlay.id) { mutableFloatStateOf(overlay.widthFraction) }
@@ -1365,8 +1785,16 @@ private fun PipOverlayEditorSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Chroma Key / Green Screen (Preview)")
+            Text("Chroma Key / Green Screen")
             Switch(checked = chroma, onCheckedChange = { chroma = it })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onOpenChroma, modifier = Modifier.weight(1f)) {
+                Text("Chroma Settings")
+            }
+            OutlinedButton(onClick = onOpenMask, modifier = Modifier.weight(1f)) {
+                Text("Overlay Mask")
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
@@ -1382,7 +1810,8 @@ private fun PipOverlayEditorSheet(
                             rotationDegrees = rotation,
                             cornerRadiusDp = corner,
                             borderWidthDp = border,
-                            chromaKeyEnabled = chroma
+                            chromaKeyEnabled = chroma,
+                            chromaKey = overlay.chromaKey.copy(enabled = chroma)
                         )
                     )
                 },

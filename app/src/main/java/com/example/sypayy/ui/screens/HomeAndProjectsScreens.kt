@@ -2,6 +2,8 @@ package com.example.sypayy.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -126,6 +128,7 @@ fun HomeScreen(
 ) {
     val projects by homeViewModel.projects.collectAsStateWithLifecycle()
     val exports by homeViewModel.exportedVideos.collectAsStateWithLifecycle()
+    val customTemplates by homeViewModel.customTemplates.collectAsStateWithLifecycle()
     val prefs by homeViewModel.preferences.collectAsStateWithLifecycle()
     val searchQuery by homeViewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedTab by homeViewModel.selectedTab.collectAsStateWithLifecycle()
@@ -134,6 +137,17 @@ fun HomeScreen(
     var renameTarget by remember { mutableStateOf<ProjectSummary?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ProjectSummary?>(null) }
+    var previewTemplate by remember { mutableStateOf<StudioTemplate?>(null) }
+
+    val restoreJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let {
+            homeViewModel.importBackupFromUri(it) { restoredId ->
+                onOpenProject(restoredId)
+            }
+        }
+    }
 
     val latestProject = projects.firstOrNull { it.id == prefs.lastOpenedProjectId } ?: projects.firstOrNull()
 
@@ -292,7 +306,7 @@ fun HomeScreen(
                                 color = StudioTextSecondary
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = onOpenNewProject,
                                 colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
@@ -300,7 +314,7 @@ fun HomeScreen(
                                 modifier = Modifier.testTag("new_project_button")
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text("New Project")
                             }
                             if (latestProject != null) {
@@ -313,6 +327,12 @@ fun HomeScreen(
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Continue", maxLines = 1)
                                 }
+                            }
+                            OutlinedButton(
+                                onClick = { restoreJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Restore", maxLines = 1)
                             }
                         }
                     }
@@ -361,9 +381,14 @@ fun HomeScreen(
             // Tab Content
             when (selectedTab) {
                 HomeTab.TEMPLATES -> {
-                    items(TemplateCatalog.templates, key = { it.id }) { tpl ->
+                    val allTemplates = customTemplates + TemplateCatalog.templates
+                    items(allTemplates, key = { it.id }) { tpl ->
                         TemplateCard(
                             template = tpl,
+                            onPreview = { previewTemplate = tpl },
+                            onDeleteCustom = if (tpl.isCustom) {
+                                { homeViewModel.deleteCustomTemplate(tpl.id) }
+                            } else null,
                             onUseTemplate = {
                                 homeViewModel.createNewProject(
                                     name = tpl.title,
@@ -500,6 +525,41 @@ fun HomeScreen(
             }
         )
     }
+
+    if (previewTemplate != null) {
+        val tpl = previewTemplate!!
+        AlertDialog(
+            onDismissRequest = { previewTemplate = null },
+            containerColor = StudioSurface,
+            title = { Text("${tpl.title} • ${tpl.category}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(tpl.subtitle, style = MaterialTheme.typography.bodySmall, color = StudioCyan)
+                    Text("Starter Title: \"${tpl.starterTitle}\"", style = MaterialTheme.typography.bodySmall)
+                    Text("Animation: ${tpl.starterAnimation.label} • Font: ${tpl.starterFont.label}", style = MaterialTheme.typography.bodySmall)
+                    Text("Filter Grade: ${tpl.defaultFilter.label} • Stickers: ${tpl.starterStickers.size}", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
+                    onClick = {
+                        previewTemplate = null
+                        homeViewModel.createNewProject(
+                            name = tpl.title,
+                            aspectRatio = tpl.aspectRatio,
+                            fps = tpl.fps,
+                            template = tpl,
+                            onCreated = onOpenProject
+                        )
+                    }
+                ) { Text("Create & Edit Media") }
+            },
+            dismissButton = {
+                TextButton(onClick = { previewTemplate = null }) { Text("Close") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -621,7 +681,12 @@ fun ProjectSummaryCard(
 }
 
 @Composable
-fun TemplateCard(template: StudioTemplate, onUseTemplate: () -> Unit) {
+fun TemplateCard(
+    template: StudioTemplate,
+    onPreview: () -> Unit = {},
+    onDeleteCustom: (() -> Unit)? = null,
+    onUseTemplate: () -> Unit
+) {
     val resId = if (template.isCinematicCover) {
         R.drawable.img_template_cinematic_1796829171165
     } else {
@@ -633,6 +698,7 @@ fun TemplateCard(template: StudioTemplate, onUseTemplate: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .border(1.dp, StudioBorder, RoundedCornerShape(16.dp))
+            .clickable(onClick = onPreview)
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -648,17 +714,31 @@ fun TemplateCard(template: StudioTemplate, onUseTemplate: () -> Unit) {
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(template.title, style = MaterialTheme.typography.titleMedium)
+                Text("${template.title} • ${template.category}", style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(template.subtitle, style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
                 Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = onUseTemplate,
-                    colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Use Template")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onUseTemplate,
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Use Template")
+                    }
+                    OutlinedButton(
+                        onClick = onPreview,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Preview")
+                    }
+                    if (onDeleteCustom != null) {
+                        IconButton(onClick = onDeleteCustom) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete custom template", tint = StudioError)
+                        }
+                    }
                 }
             }
         }

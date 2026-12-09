@@ -47,6 +47,7 @@ enum class TrackType(val label: String) {
     MAIN_VIDEO("Main Video"),
     VIDEO_OVERLAY("Video Overlay"),
     IMAGE_OVERLAY("Image Overlay"),
+    STICKER("Stickers"),
     TEXT("Text"),
     SUBTITLE("Subtitles"),
     MUSIC("Music"),
@@ -121,9 +122,16 @@ data class ColorAdjustments(
     val temperature: Float = 0f,    // -1f .. 1f
     val tint: Float = 0f,           // -1f .. 1f
     val highlights: Float = 0f,     // -1f .. 1f
+    val midtones: Float = 0f,       // -1f .. 1f
     val shadows: Float = 0f,        // -1f .. 1f
+    val hueShift: Float = 0f,       // -180f .. 180f
+    val luminance: Float = 0f,      // -1f .. 1f
     val sharpness: Float = 0f,      // 0f .. 1f
-    val vignette: Float = 0f        // 0f .. 1f
+    val vignette: Float = 0f,       // 0f .. 1f
+    val rgbCurves: RgbCurveSpec = RgbCurveSpec(),
+    val lutName: String? = null,
+    val lutPath: String? = null,
+    val lutIntensity: Float = 1.0f
 )
 
 @Serializable
@@ -147,11 +155,16 @@ data class VideoClip(
     val trimEndMs: Long = sourceDurationMs,
     val timelineStartMs: Long = 0L,
     val speed: Float = 1.0f,
+    val speedPreset: SpeedCurvePreset = SpeedCurvePreset.NORMAL,
+    val speedCurve: List<SpeedCurvePoint> = emptyList(),
     val rotationDegrees: Int = 0, // 0, 90, 180, 270
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false,
     val isReversed: Boolean = false,
     val scale: Float = 1.0f,
+    val posX: Float = 0.5f,
+    val posY: Float = 0.5f,
+    val opacity: Float = 1.0f,
     val crop: CropRect = CropRect(),
     val volume: Float = 1.0f, // 0f .. 2f
     val isMuted: Boolean = false,
@@ -159,17 +172,28 @@ data class VideoClip(
     val adjustments: ColorAdjustments = ColorAdjustments(),
     val effects: List<EffectSpec> = emptyList(),
     val transitionOut: TransitionSpec = TransitionSpec(),
+    val chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
+    val mask: MaskSpec = MaskSpec(),
+    val keyframeTracks: List<KeyframeTrack> = emptyList(),
+    val isTemplateSlot: Boolean = false,
     val width: Int = 1080,
     val height: Int = 1920
 ) {
     val effectiveSourceDurationMs: Long
         get() = (trimEndMs - trimStartMs).coerceAtLeast(100L)
 
+    val averageEffectiveSpeed: Float
+        get() = if (speedCurve.size >= 2) {
+            speedCurve.map { it.speed.coerceIn(0.25f, 4.0f) }.average().toFloat().coerceIn(0.25f, 4.0f)
+        } else {
+            speed.coerceIn(0.25f, 4.0f)
+        }
+
     val timelineDurationMs: Long
         get() = if (isImage || isFreezeFrame) {
             effectiveSourceDurationMs
         } else {
-            (effectiveSourceDurationMs / speed.coerceIn(0.25f, 4.0f)).toLong().coerceAtLeast(100L)
+            (effectiveSourceDurationMs / averageEffectiveSpeed).toLong().coerceAtLeast(100L)
         }
 
     val timelineEndMs: Long
@@ -196,10 +220,21 @@ data class OverlayClip(
     val borderColorHex: Long = 0xFFFFFFFF,
     val shadowEnabled: Boolean = true,
     val chromaKeyEnabled: Boolean = false,
-    val chromaKeyColorHex: Long = 0xFF00FF00,
-    val chromaKeyThreshold: Float = 0.3f,
+    val chromaKeyColorHex: Long = 0xFF00D84A,
+    val chromaKeyThreshold: Float = 0.34f,
+    val chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
+    val mask: MaskSpec = MaskSpec(),
+    val attachedMotionTrackId: String? = null,
+    val keyframeTracks: List<KeyframeTrack> = emptyList(),
     val crop: CropRect = CropRect()
 ) {
+    val effectiveChromaKey: ChromaKeyConfig
+        get() = if (chromaKey.enabled) chromaKey else ChromaKeyConfig(
+            enabled = chromaKeyEnabled,
+            keyColorHex = chromaKeyColorHex,
+            similarity = chromaKeyThreshold
+        )
+
     val durationMs: Long
         get() = (trimEndMs - trimStartMs).coerceAtLeast(200L)
 
@@ -213,9 +248,14 @@ enum class TextAnimationType(val label: String) {
     FADE_IN("Fade In"),
     FADE_OUT("Fade Out"),
     TYPEWRITER("Typewriter"),
-    SLIDE_IN("Slide In"),
+    WORD_BY_WORD("Word by Word"),
+    LETTER_BY_LETTER("Letter by Letter"),
+    SLIDE_IN("Slide Up"),
+    SLIDE_LEFT("Slide Left"),
+    SLIDE_RIGHT("Slide Right"),
     POP_UP("Pop Up"),
     BOUNCE("Bounce"),
+    ELASTIC("Elastic"),
     ZOOM("Zoom")
 }
 
@@ -254,12 +294,19 @@ data class TextOverlayItem(
     val outlineEnabled: Boolean = true,
     val outlineColorHex: Long = 0xFF000000,
     val shadowEnabled: Boolean = true,
+    val neonGlowEnabled: Boolean = false,
+    val neonGlowColorHex: Long = 0xFF22D3EE,
+    val animatedGradientEnabled: Boolean = false,
+    val gradientStartColorHex: Long = 0xFF8B5CF6,
+    val gradientEndColorHex: Long = 0xFF22D3EE,
     val alignment: TextAlignOption = TextAlignOption.CENTER,
     val letterSpacingSp: Float = 0.5f,
     val lineHeightMultiplier: Float = 1.2f,
     val opacity: Float = 1.0f,
     val animation: TextAnimationType = TextAnimationType.POP_UP,
-    val animationDurationMs: Long = 500L
+    val animationDurationMs: Long = 700L,
+    val attachedMotionTrackId: String? = null,
+    val keyframeTracks: List<KeyframeTrack> = emptyList()
 ) {
     val timelineEndMs: Long
         get() = timelineStartMs + durationMs
@@ -299,7 +346,8 @@ data class AudioClip(
     val fadeOutMs: Long = 0L,
     val speed: Float = 1.0f,
     val isMuted: Boolean = false,
-    val waveformPeaks: List<Float> = emptyList()
+    val waveformPeaks: List<Float> = emptyList(),
+    val keyframeTracks: List<KeyframeTrack> = emptyList()
 ) {
     val durationMs: Long
         get() = ((trimEndMs - trimStartMs) / speed.coerceIn(0.5f, 2.0f)).toLong().coerceAtLeast(100L)
@@ -313,9 +361,11 @@ data class TimelineState(
     val mainClips: List<VideoClip> = emptyList(),
     val videoOverlays: List<OverlayClip> = emptyList(),
     val imageOverlays: List<OverlayClip> = emptyList(),
+    val stickers: List<StickerOverlayItem> = emptyList(),
     val textOverlays: List<TextOverlayItem> = emptyList(),
     val subtitles: List<SubtitleCue> = emptyList(),
     val audioClips: List<AudioClip> = emptyList(),
+    val motionTracks: List<MotionTrackPath> = emptyList(),
     val aspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_9_16,
     val customAspectWidth: Int = 9,
     val customAspectHeight: Int = 16,
@@ -326,10 +376,11 @@ data class TimelineState(
             val mainEnd = mainClips.maxOfOrNull { it.timelineEndMs } ?: 0L
             val voEnd = videoOverlays.maxOfOrNull { it.timelineEndMs } ?: 0L
             val ioEnd = imageOverlays.maxOfOrNull { it.timelineEndMs } ?: 0L
+            val stickerEnd = stickers.maxOfOrNull { it.timelineEndMs } ?: 0L
             val textEnd = textOverlays.maxOfOrNull { it.timelineEndMs } ?: 0L
             val subEnd = subtitles.maxOfOrNull { it.endTimeMs } ?: 0L
             val audioEnd = audioClips.maxOfOrNull { it.timelineEndMs } ?: 0L
-            return maxOf(mainEnd, voEnd, ioEnd, textEnd, subEnd, audioEnd)
+            return maxOf(mainEnd, voEnd, ioEnd, stickerEnd, textEnd, subEnd, audioEnd)
         }
 }
 

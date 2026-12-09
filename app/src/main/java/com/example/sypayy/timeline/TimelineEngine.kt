@@ -2,14 +2,11 @@ package com.example.sypayy.timeline
 
 import com.example.sypayy.domain.AudioClip
 import com.example.sypayy.domain.AudioTrackCategory
-import com.example.sypayy.domain.ColorAdjustments
-import com.example.sypayy.domain.CropRect
-import com.example.sypayy.domain.EffectSpec
-import com.example.sypayy.domain.FilterPreset
 import com.example.sypayy.domain.MediaAsset
 import com.example.sypayy.domain.MediaType
+import com.example.sypayy.domain.MotionTrackPath
 import com.example.sypayy.domain.OverlayClip
-import com.example.sypayy.domain.SubtitleCue
+import com.example.sypayy.domain.StickerOverlayItem
 import com.example.sypayy.domain.TextOverlayItem
 import com.example.sypayy.domain.TimelineState
 import com.example.sypayy.domain.TransitionSpec
@@ -92,6 +89,18 @@ object TimelineEngine {
         val targets = buildList {
             add(0L)
             state.mainClips.forEach {
+                add(it.timelineStartMs)
+                add(it.timelineEndMs)
+            }
+            state.videoOverlays.forEach {
+                add(it.timelineStartMs)
+                add(it.timelineEndMs)
+            }
+            state.imageOverlays.forEach {
+                add(it.timelineStartMs)
+                add(it.timelineEndMs)
+            }
+            state.stickers.forEach {
                 add(it.timelineStartMs)
                 add(it.timelineEndMs)
             }
@@ -359,6 +368,41 @@ object TimelineEngine {
                 clip.copy(trimStartMs = s, trimEndMs = e)
             }
         })
+    }
+
+    fun addSticker(state: TimelineState, item: StickerOverlayItem): TimelineState {
+        return state.copy(stickers = state.stickers + item)
+    }
+
+    fun updateSticker(state: TimelineState, item: StickerOverlayItem): TimelineState {
+        return state.copy(stickers = state.stickers.map { if (it.id == item.id) item else it })
+    }
+
+    fun removeSticker(state: TimelineState, stickerId: String): TimelineState {
+        return state.copy(stickers = state.stickers.filterNot { it.id == stickerId })
+    }
+
+    fun upsertMotionTrack(state: TimelineState, track: MotionTrackPath): TimelineState {
+        val without = state.motionTracks.filterNot { it.id == track.id }
+        return state.copy(motionTracks = without + track)
+    }
+
+    fun removeMotionTrack(state: TimelineState, trackId: String): TimelineState {
+        return state.copy(
+            motionTracks = state.motionTracks.filterNot { it.id == trackId },
+            textOverlays = state.textOverlays.map {
+                if (it.attachedMotionTrackId == trackId) it.copy(attachedMotionTrackId = null) else it
+            },
+            stickers = state.stickers.map {
+                if (it.attachedMotionTrackId == trackId) it.copy(attachedMotionTrackId = null) else it
+            },
+            videoOverlays = state.videoOverlays.map {
+                if (it.attachedMotionTrackId == trackId) it.copy(attachedMotionTrackId = null) else it
+            },
+            imageOverlays = state.imageOverlays.map {
+                if (it.attachedMotionTrackId == trackId) it.copy(attachedMotionTrackId = null) else it
+            }
+        )
     }
 }
 
