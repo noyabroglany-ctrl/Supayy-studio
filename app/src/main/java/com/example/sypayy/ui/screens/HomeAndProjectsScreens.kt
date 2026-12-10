@@ -94,6 +94,8 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.sypayy.ai.AiProviderType
+import com.example.sypayy.ai.ProviderStatus
 import com.example.sypayy.data.ProjectSummary
 import com.example.sypayy.data.StudioTemplate
 import com.example.sypayy.data.TemplateCatalog
@@ -124,7 +126,10 @@ fun HomeScreen(
     onOpenNewProject: () -> Unit,
     onOpenProject: (String) -> Unit,
     onOpenProjectsLibrary: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenAiDirector: () -> Unit = {},
+    onOpenStoryboard: () -> Unit = {},
+    onOpenThumbnailStudio: () -> Unit = {}
 ) {
     val projects by homeViewModel.projects.collectAsStateWithLifecycle()
     val exports by homeViewModel.exportedVideos.collectAsStateWithLifecycle()
@@ -333,6 +338,87 @@ fun HomeScreen(
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text("Restore", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Phase 8 AI Director, Script/Storyboard & 1280x720 Thumbnail Studio Shortcuts
+            item {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0x288B5CF6)),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .width(166.dp)
+                                .border(1.dp, StudioViolet, RoundedCornerShape(16.dp))
+                                .clickable(onClick = onOpenAiDirector)
+                                .testTag("open_ai_director_card")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = "AI Director", tint = StudioCyan, modifier = Modifier.size(18.dp))
+                                    Text("AI Director", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    "Smart clip analysis & auto montage planner",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StudioTextSecondary,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = StudioSurface),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .width(166.dp)
+                                .border(1.dp, StudioBorder, RoundedCornerShape(16.dp))
+                                .clickable(onClick = onOpenStoryboard)
+                                .testTag("open_storyboard_card")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Scripts & Storyboard", tint = StudioViolet, modifier = Modifier.size(18.dp))
+                                    Text("Scripts & Boards", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    "AI scriptwriter, scene cards & Markdown export",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StudioTextSecondary,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = StudioSurface),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .width(166.dp)
+                                .border(1.dp, StudioBorder, RoundedCornerShape(16.dp))
+                                .clickable(onClick = onOpenThumbnailStudio)
+                                .testTag("open_thumbnail_studio_card")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.AspectRatio, contentDescription = "Thumbnail Studio", tint = StudioCyan, modifier = Modifier.size(18.dp))
+                                    Text("1280×720 Thumb", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    "Design PNG/JPEG YouTube covers & stickers",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StudioTextSecondary,
+                                    maxLines = 2
+                                )
                             }
                         }
                     }
@@ -1053,6 +1139,7 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val prefs by settingsViewModel.preferences.collectAsStateWithLifecycle()
+    val providerHealth by settingsViewModel.providerHealth.collectAsStateWithLifecycle()
     val cacheBytes by settingsViewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     var profileInput by remember(prefs.editorProfileName) { mutableStateOf(prefs.editorProfileName) }
 
@@ -1157,6 +1244,67 @@ fun SettingsScreen(
                     checked = prefs.aiAssistantEnabled,
                     onCheckedChange = settingsViewModel::setAiAssistantEnabled
                 )
+                SettingsToggleRow(
+                    title = "Prefer Offline / Local AI Mode Only",
+                    subtitle = "Pause cloud Gemini requests and use on-device analysis, TTS & offline templates only.",
+                    checked = prefs.preferOfflineAi,
+                    onCheckedChange = settingsViewModel::setPreferOfflineAi
+                )
+            }
+
+            item {
+                HorizontalDivider(color = StudioBorder)
+                Spacer(modifier = Modifier.height(10.dp))
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = StudioSurface),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("AI Provider Diagnostics", style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = settingsViewModel::refreshProviderHealth) {
+                                Text("Refresh")
+                            }
+                        }
+                        providerHealth.forEach { h ->
+                            val statusColor = when (h.status) {
+                                ProviderStatus.CONNECTED -> Color(0xFF10B981)
+                                ProviderStatus.OFFLINE -> Color(0xFFF59E0B)
+                                ProviderStatus.UNCONFIGURED -> StudioTextSecondary
+                                ProviderStatus.ERROR -> StudioError
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(StudioSurfaceElevated)
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(h.type.label, style = MaterialTheme.typography.labelLarge)
+                                    Text(h.status.label, style = MaterialTheme.typography.labelSmall, color = statusColor)
+                                }
+                                Text(h.statusDetail, style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
+                                if (h.usage.requestCount > 0) {
+                                    Text(
+                                        "Requests: ${h.usage.requestCount} • Last latency: ${h.usage.lastLatencyMs} ms",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StudioCyan
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             item {

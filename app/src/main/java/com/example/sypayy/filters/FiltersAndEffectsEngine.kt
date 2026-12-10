@@ -463,13 +463,26 @@ object Media3ClipEffectsBuilder {
         }
 
         activeSubtitles.forEach { cue ->
-            val bmp = OverlayBitmapRenderer.renderSubtitleToBitmap(context, cue, outputWidth)
-            val ndcY = (1f - cue.posY * 2f).coerceIn(-0.9f, 0.9f)
-            val settings = StaticOverlaySettings.Builder()
-                .setOverlayFrameAnchor(0f, 0f)
-                .setBackgroundFrameAnchor(0f, ndcY)
-                .build()
-            overlays.add(BitmapOverlay.createStaticBitmapOverlay(bmp, settings))
+            val fallbackBmp = OverlayBitmapRenderer.renderSubtitleToBitmap(context, cue, outputWidth)
+            overlays.add(
+                DynamicClipOverlay(
+                    clipStartMs = clip.timelineStartMs,
+                    itemStartMs = cue.startTimeMs,
+                    itemEndMs = cue.endTimeMs,
+                    basePosX = 0.5f,
+                    basePosY = cue.posY,
+                    baseScale = 1f,
+                    baseRotation = 0f,
+                    baseOpacity = 1f,
+                    tracks = emptyList(),
+                    motionTrack = null,
+                    bitmapProvider = { timelineMs ->
+                        val quantMs = (timelineMs / 100L) * 100L
+                        OverlayBitmapRenderer.renderSubtitleToBitmap(context, cue, outputWidth, quantMs)
+                    },
+                    fallbackBitmap = fallbackBmp
+                )
+            )
         }
 
         if (overlays.isNotEmpty()) {

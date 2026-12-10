@@ -7,6 +7,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.sypayy.core.StudioContainer
+import com.example.sypayy.ui.screens.AiDirectorScreen
 import com.example.sypayy.ui.screens.AudioLibraryScreen
 import com.example.sypayy.ui.screens.EffectsLibraryScreen
 import com.example.sypayy.ui.screens.ExportScreen
@@ -16,13 +17,17 @@ import com.example.sypayy.ui.screens.MainEditorScreen
 import com.example.sypayy.ui.screens.MediaImportScreen
 import com.example.sypayy.ui.screens.NewProjectScreen
 import com.example.sypayy.ui.screens.ProjectsLibraryScreen
+import com.example.sypayy.ui.screens.ScriptStoryboardScreen
 import com.example.sypayy.ui.screens.SettingsScreen
 import com.example.sypayy.ui.screens.SplashScreen
 import com.example.sypayy.ui.screens.TextEditorScreen
+import com.example.sypayy.ui.screens.ThumbnailDesignerScreen
+import com.example.sypayy.ui.viewmodel.DirectorViewModel
 import com.example.sypayy.ui.viewmodel.EditorViewModel
 import com.example.sypayy.ui.viewmodel.HomeViewModel
 import com.example.sypayy.ui.viewmodel.SettingsViewModel
 import com.example.sypayy.ui.viewmodel.StudioViewModelFactory
+import com.example.sypayy.ui.viewmodel.ThumbnailViewModel
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -39,6 +44,9 @@ sealed interface SypayyRoute {
     @Serializable data object EffectsLibrary : SypayyRoute
     @Serializable data object FiltersLibrary : SypayyRoute
     @Serializable data object Export : SypayyRoute
+    @Serializable data class AiDirector(val projectId: String? = null) : SypayyRoute
+    @Serializable data object StoryboardScript : SypayyRoute
+    @Serializable data class ThumbnailDesigner(val projectId: String? = null) : SypayyRoute
 }
 
 @Composable
@@ -48,6 +56,8 @@ fun SypayyNavHost(container: StudioContainer) {
     val homeViewModel: HomeViewModel = viewModel(factory = factory)
     val editorViewModel: EditorViewModel = viewModel(factory = factory)
     val settingsViewModel: SettingsViewModel = viewModel(factory = factory)
+    val directorViewModel: DirectorViewModel = viewModel(factory = factory)
+    val thumbnailViewModel: ThumbnailViewModel = viewModel(factory = factory)
 
     NavHost(
         navController = navController,
@@ -69,7 +79,10 @@ fun SypayyNavHost(container: StudioContainer) {
                 onOpenNewProject = { navController.navigate(SypayyRoute.NewProject) },
                 onOpenProject = { id -> navController.navigate(SypayyRoute.MainEditor(id)) },
                 onOpenProjectsLibrary = { navController.navigate(SypayyRoute.ProjectsLibrary) },
-                onOpenSettings = { navController.navigate(SypayyRoute.Settings) }
+                onOpenSettings = { navController.navigate(SypayyRoute.Settings) },
+                onOpenAiDirector = { navController.navigate(SypayyRoute.AiDirector(null)) },
+                onOpenStoryboard = { navController.navigate(SypayyRoute.StoryboardScript) },
+                onOpenThumbnailStudio = { navController.navigate(SypayyRoute.ThumbnailDesigner(null)) }
             )
         }
 
@@ -111,7 +124,9 @@ fun SypayyNavHost(container: StudioContainer) {
                 onOpenTextEditor = { navController.navigate(SypayyRoute.TextEditor) },
                 onOpenEffects = { navController.navigate(SypayyRoute.EffectsLibrary) },
                 onOpenFilters = { navController.navigate(SypayyRoute.FiltersLibrary) },
-                onOpenExport = { navController.navigate(SypayyRoute.Export) }
+                onOpenExport = { navController.navigate(SypayyRoute.Export) },
+                onOpenAiDirector = { navController.navigate(SypayyRoute.AiDirector(route.projectId)) },
+                onOpenThumbnailDesigner = { navController.navigate(SypayyRoute.ThumbnailDesigner(route.projectId)) }
             )
         }
 
@@ -157,6 +172,37 @@ fun SypayyNavHost(container: StudioContainer) {
         composable<SypayyRoute.Export> {
             ExportScreen(
                 editorViewModel = editorViewModel,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable<SypayyRoute.AiDirector> { entry ->
+            val route = entry.toRoute<SypayyRoute.AiDirector>()
+            AiDirectorScreen(
+                projectId = route.projectId,
+                directorViewModel = directorViewModel,
+                onBack = { navController.popBackStack() },
+                onOpenCreatedProject = { newId ->
+                    navController.navigate(SypayyRoute.MainEditor(newId))
+                }
+            )
+        }
+
+        composable<SypayyRoute.StoryboardScript> {
+            ScriptStoryboardScreen(
+                directorViewModel = directorViewModel,
+                onBack = { navController.popBackStack() },
+                onOpenCreatedProject = { newId ->
+                    navController.navigate(SypayyRoute.MainEditor(newId))
+                }
+            )
+        }
+
+        composable<SypayyRoute.ThumbnailDesigner> { entry ->
+            val route = entry.toRoute<SypayyRoute.ThumbnailDesigner>()
+            ThumbnailDesignerScreen(
+                projectId = route.projectId,
+                thumbnailViewModel = thumbnailViewModel,
                 onBack = { navController.popBackStack() }
             )
         }

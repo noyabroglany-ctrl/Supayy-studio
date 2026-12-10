@@ -70,8 +70,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.OutlinedTextField
 import com.example.sypayy.domain.BitratePreset
 import com.example.sypayy.domain.ResolutionPreset
+import com.example.sypayy.domain.SocialExportPreset
 import com.example.sypayy.domain.VideoCodecOption
 import com.example.sypayy.filters.CapabilityChecker
 import com.example.sypayy.ui.viewmodel.EditorViewModel
@@ -98,11 +101,13 @@ fun ExportScreen(
     val project by editorViewModel.project.collectAsStateWithLifecycle()
     val timeline by editorViewModel.timeline.collectAsStateWithLifecycle()
     val config by editorViewModel.exportConfig.collectAsStateWithLifecycle()
+    val customProfiles by editorViewModel.customExportProfiles.collectAsStateWithLifecycle()
     val exportState by editorViewModel.exportState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var previewExportedPath by remember { mutableStateOf<String?>(null) }
     var savedBanner by remember { mutableStateOf<String?>(null) }
+    var customProfileName by remember { mutableStateOf("") }
 
     val saveLocationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4")
@@ -166,6 +171,81 @@ fun ExportScreen(
                             Text(
                                 "Low storage (<150 MB free). Free space before rendering long videos.",
                                 style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text("Social Media Presets", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SocialExportPreset.entries) { preset ->
+                        val selected = timeline.aspectRatio == preset.aspectRatio &&
+                            config.resolution == preset.resolution &&
+                            config.frameRate == preset.frameRate
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (selected) Color(0x288B5CF6) else StudioSurface
+                            ),
+                            modifier = Modifier
+                                .width(156.dp)
+                                .border(1.dp, if (selected) StudioViolet else StudioBorder, RoundedCornerShape(12.dp))
+                                .testTag("social_preset_${preset.name}")
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(preset.label, style = MaterialTheme.typography.titleSmall)
+                                Text(preset.subtitle, style = MaterialTheme.typography.labelSmall, color = StudioCyan)
+                                OutlinedButton(
+                                    onClick = { editorViewModel.applySocialExportPreset(preset) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (selected) "Selected" else "Apply")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text("Custom Export Profiles", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = customProfileName,
+                        onValueChange = { customProfileName = it },
+                        label = { Text("Profile Name (e.g. YouTube 4K)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            editorViewModel.saveCustomExportProfile(customProfileName)
+                            customProfileName = ""
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
+                        modifier = Modifier.testTag("save_export_profile_button")
+                    ) { Text("Save") }
+                }
+                if (customProfiles.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(customProfiles, key = { it.id }) { profile ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { editorViewModel.applyCustomExportProfile(profile) },
+                                label = { Text("${profile.name} (${profile.aspectRatio.label} ${profile.config.resolution.label})") },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { editorViewModel.deleteCustomExportProfile(profile.id) },
+                                        modifier = Modifier.size(18.dp)
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete profile", modifier = Modifier.size(14.dp))
+                                    }
+                                }
                             )
                         }
                     }

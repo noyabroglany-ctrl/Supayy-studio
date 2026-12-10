@@ -1,30 +1,40 @@
 package com.example.sypayy.data
 
 import com.example.sypayy.database.CustomColorPresetEntity
+import com.example.sypayy.database.CustomExportProfileEntity
 import com.example.sypayy.database.CustomTemplateEntity
 import com.example.sypayy.database.CustomTextPresetEntity
+import com.example.sypayy.database.DirectorStudioDao
 import com.example.sypayy.database.ExportedVideoDao
 import com.example.sypayy.database.ExportedVideoEntity
+import com.example.sypayy.database.GeneratedScriptEntity
 import com.example.sypayy.database.ProjectDao
 import com.example.sypayy.database.ProjectEntity
 import com.example.sypayy.database.ProjectSnapshotDao
 import com.example.sypayy.database.ProjectSnapshotEntity
+import com.example.sypayy.database.StoryboardCollectionEntity
 import com.example.sypayy.database.StudioPresetDao
+import com.example.sypayy.database.ThumbnailProjectEntity
 import com.example.sypayy.domain.AspectRatioPreset
 import com.example.sypayy.domain.CustomColorPreset
+import com.example.sypayy.domain.CustomExportProfile
 import com.example.sypayy.domain.CustomTextPreset
 import com.example.sypayy.domain.ExportedVideoRecord
 import com.example.sypayy.domain.FilterPreset
+import com.example.sypayy.domain.GeneratedScript
 import com.example.sypayy.domain.StickerAnimationType
 import com.example.sypayy.domain.StickerOverlayItem
 import com.example.sypayy.domain.StickerSourceType
+import com.example.sypayy.domain.StoryboardScene
 import com.example.sypayy.domain.TextAnimationType
 import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.domain.TextOverlayItem
+import com.example.sypayy.domain.ThumbnailProject
 import com.example.sypayy.domain.TimelineState
 import com.example.sypayy.domain.VideoProject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.util.UUID
 
@@ -280,7 +290,8 @@ class ProjectRepository(
     private val projectDao: ProjectDao,
     private val exportedVideoDao: ExportedVideoDao,
     private val presetDao: StudioPresetDao? = null,
-    private val snapshotDao: ProjectSnapshotDao? = null
+    private val snapshotDao: ProjectSnapshotDao? = null,
+    private val directorDao: DirectorStudioDao? = null
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -292,6 +303,37 @@ class ProjectRepository(
 
     val allExportsFlow: Flow<List<ExportedVideoRecord>> =
         exportedVideoDao.observeAllExports().map { list -> list.map { it.toRecord() } }
+
+    val savedScriptsFlow: Flow<List<GeneratedScript>>? =
+        directorDao?.observeScripts()?.map { entities ->
+            entities.mapNotNull { e ->
+                runCatching { json.decodeFromString(GeneratedScript.serializer(), e.scriptJson) }.getOrNull()
+            }
+        }
+
+    val savedStoryboardsFlow: Flow<List<SavedStoryboard>>? =
+        directorDao?.observeStoryboards()?.map { entities ->
+            entities.map { e ->
+                val scenes = runCatching {
+                    json.decodeFromString(ListSerializer(StoryboardScene.serializer()), e.scenesJson)
+                }.getOrElse { emptyList() }
+                SavedStoryboard(e.id, e.title, scenes, e.updatedAtMs)
+            }
+        }
+
+    val savedThumbnailsFlow: Flow<List<ThumbnailProject>>? =
+        directorDao?.observeThumbnails()?.map { entities ->
+            entities.mapNotNull { e ->
+                runCatching { json.decodeFromString(ThumbnailProject.serializer(), e.thumbnailJson) }.getOrNull()
+            }
+        }
+
+    val customExportProfilesFlow: Flow<List<CustomExportProfile>>? =
+        directorDao?.observeExportProfiles()?.map { entities ->
+            entities.mapNotNull { e ->
+                runCatching { json.decodeFromString(CustomExportProfile.serializer(), e.profileJson) }.getOrNull()
+            }
+        }
 
     val customTextPresetsFlow: Flow<List<CustomTextPreset>>? =
         presetDao?.observeTextPresets()?.map { list ->
@@ -569,6 +611,74 @@ class ProjectRepository(
         exportedVideoDao.deleteExportById(exportId)
     }
 
+    suspend fun saveGeneratedScript(script: GeneratedScript) {
+        val dao = directorDao ?: return
+        dao.upsertScript(
+            GeneratedScriptEntity(
+                id = script.id,
+                title = script.videoTitle.ifBlank { script.category.label },
+                category = script.category.label,
+                scriptJson = json.encodeToString(GeneratedScript.serializer(), script),
+                createdAtMs = script.createdAtMs
+            )
+        )
+    }
+
+    suspend fun deleteGeneratedScript(id: String) {
+        directorDao?.deleteScript(id)
+    }
+
+    suspend fun saveStoryboard(id: String, title: String, scenes: List<StoryboardScene>) {
+        val dao = directorDao ?: return
+        dao.upsertStoryboard(
+            StoryboardCollectionEntity(
+                id = id,
+                title = title.trim().ifEmpty { "Storyboard" },
+                scenesJson = json.encodeToString(ListSerializer(StoryboardScene.serializer()), scenes),
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteStoryboard(id: String) {
+        directorDao?.deleteStoryboard(id)
+    }
+
+    suspend fun saveThumbnailProject(project: ThumbnailProject) {
+        val dao = directorDao ?: return
+        val updated = project.copy(updatedAtMs = System.currentTimeMillis())
+        dao.upsertThumbnail(
+            ThumbnailProjectEntity(
+                id = updated.id,
+                projectId = updated.projectId,
+                title = updated.title,
+                thumbnailJson = json.encodeToString(ThumbnailProject.serializer(), updated),
+                exportedImagePath = updated.exportedImagePath,
+                updatedAtMs = updated.updatedAtMs
+            )
+        )
+    }
+
+    suspend fun deleteThumbnailProject(id: String) {
+        directorDao?.deleteThumbnail(id)
+    }
+
+    suspend fun saveCustomExportProfile(profile: CustomExportProfile) {
+        val dao = directorDao ?: return
+        dao.upsertExportProfile(
+            CustomExportProfileEntity(
+                id = profile.id,
+                name = profile.name,
+                profileJson = json.encodeToString(CustomExportProfile.serializer(), profile),
+                createdAtMs = profile.createdAtMs
+            )
+        )
+    }
+
+    suspend fun deleteCustomExportProfile(id: String) {
+        directorDao?.deleteExportProfile(id)
+    }
+
     private fun ProjectEntity.toSummary() = ProjectSummary(
         id = id,
         name = name,
@@ -593,3 +703,10 @@ class ProjectRepository(
         createdAtMs = createdAtMs
     )
 }
+
+data class SavedStoryboard(
+    val id: String,
+    val title: String,
+    val scenes: List<StoryboardScene>,
+    val updatedAtMs: Long
+)

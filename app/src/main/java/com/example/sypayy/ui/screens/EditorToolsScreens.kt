@@ -74,10 +74,17 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.runtime.LaunchedEffect
 import com.example.sypayy.audio.StudioAudioLibrary
 import com.example.sypayy.domain.ColorAdjustments
 import com.example.sypayy.domain.FilterPreset
+import com.example.sypayy.domain.MusicMoodPreference
 import com.example.sypayy.domain.SubtitleCue
+import com.example.sypayy.domain.SubtitleLanguageOption
+import com.example.sypayy.domain.SubtitlePositionPreset
 import com.example.sypayy.domain.SubtitleStylePreset
 import com.example.sypayy.domain.TextAlignOption
 import com.example.sypayy.domain.TextAnimationType
@@ -107,9 +114,21 @@ fun AudioLibraryScreen(
     val selectedClipIds by editorViewModel.selectedClipIds.collectAsStateWithLifecycle()
     val selectedAudioId by editorViewModel.selectedAudioId.collectAsStateWithLifecycle()
     val isRecording by editorViewModel.isRecordingVoiceover.collectAsStateWithLifecycle()
+    val ttsState by editorViewModel.ttsState.collectAsStateWithLifecycle()
+    val statusBanner by editorViewModel.statusBanner.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
+    LaunchedEffect(Unit) {
+        editorViewModel.initVoiceNarration()
+    }
+
     var micPermissionError by remember { mutableStateOf<String?>(null) }
+    var ttsText by remember { mutableStateOf("Welcome to Sypayy Studio! Let's create a cinematic story.") }
+    var ttsLanguage by remember { mutableStateOf(SubtitleLanguageOption.ENGLISH) }
+    var ttsSpeed by remember { mutableFloatStateOf(1.0f) }
+    var ttsPitch by remember { mutableFloatStateOf(1.0f) }
+    var selectedVoiceId by remember { mutableStateOf<String?>(null) }
+    var selectedAiMood by remember { mutableStateOf(MusicMoodPreference.AUTO) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -188,6 +207,118 @@ fun AudioLibraryScreen(
                 micPermissionError?.let {
                     Spacer(Modifier.height(6.dp))
                     Text(it, style = MaterialTheme.typography.bodySmall, color = StudioError)
+                }
+                statusBanner?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = StudioCyan)
+                }
+            }
+
+            // Phase 8: AI Voice & Narration Studio (Real Android TTS + WAV synthesis)
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = StudioSurface),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.RecordVoiceOver, contentDescription = "AI Voice", tint = StudioCyan, modifier = Modifier.size(18.dp))
+                            Text("AI Voice & Narration (Device TTS)", style = MaterialTheme.typography.titleSmall)
+                        }
+                        Text(ttsState.statusMessage, style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
+                        OutlinedTextField(
+                            value = ttsText,
+                            onValueChange = { ttsText = it },
+                            label = { Text("Narration Script") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth().testTag("tts_narration_input")
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(SubtitleLanguageOption.entries) { lang ->
+                                FilterChip(
+                                    selected = ttsLanguage == lang,
+                                    onClick = { ttsLanguage = lang },
+                                    label = { Text(lang.label) }
+                                )
+                            }
+                        }
+                        if (ttsState.isReady) {
+                            Text(
+                                editorViewModel.checkTtsLanguageAvailability(ttsLanguage),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioCyan
+                            )
+                        }
+                        if (ttsState.voices.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(ttsState.voices.take(12)) { voice ->
+                                    FilterChip(
+                                        selected = selectedVoiceId == voice.id,
+                                        onClick = { selectedVoiceId = if (selectedVoiceId == voice.id) null else voice.id },
+                                        label = { Text(voice.displayName) }
+                                    )
+                                }
+                            }
+                        }
+                        Text("Speed ${String.format("%.2f", ttsSpeed)}x • Pitch ${String.format("%.2f", ttsPitch)}x", style = MaterialTheme.typography.labelSmall)
+                        Slider(value = ttsSpeed, onValueChange = { ttsSpeed = it }, valueRange = 0.6f..1.8f)
+                        Slider(value = ttsPitch, onValueChange = { ttsPitch = it }, valueRange = 0.6f..1.6f)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { editorViewModel.previewTtsNarration(ttsText, ttsLanguage, ttsSpeed, ttsPitch, selectedVoiceId) },
+                                enabled = ttsState.isReady && ttsText.isNotBlank(),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Preview")
+                            }
+                            Button(
+                                onClick = { editorViewModel.synthesizeNarrationToVoiceOver(ttsText, ttsLanguage, ttsSpeed, ttsPitch, selectedVoiceId) },
+                                enabled = ttsState.isReady && ttsText.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
+                                modifier = Modifier.weight(1f).testTag("synthesize_tts_button")
+                            ) {
+                                Text("Add Voice-Over")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Phase 8: AI Music & Sound Assistant (Auto-Ducking + Scene SFX)
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0x228B5CF6)),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, StudioViolet, RoundedCornerShape(14.dp))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = "AI Music Assistant", tint = StudioCyan, modifier = Modifier.size(18.dp))
+                            Text("AI Music & Auto-Ducking Assistant", style = MaterialTheme.typography.titleSmall)
+                        }
+                        Text(
+                            "Picks a royalty-free track, ducks BGM under speech/voice-overs, applies fade in/out, and syncs SFX to scene cuts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioTextSecondary
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(MusicMoodPreference.entries.filter { it != MusicMoodPreference.NO_MUSIC }) { mood ->
+                                FilterChip(
+                                    selected = selectedAiMood == mood,
+                                    onClick = { selectedAiMood = mood },
+                                    label = { Text(mood.label) }
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { editorViewModel.applyAiMusicRecommendation(selectedAiMood) },
+                            colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
+                            modifier = Modifier.fillMaxWidth().testTag("ai_music_recommend_button")
+                        ) {
+                            Text("Auto-Place Music + Scene SFX")
+                        }
+                    }
                 }
             }
 
@@ -395,6 +526,12 @@ fun TextEditorScreen(
     var presetNameInput by remember { mutableStateOf("") }
 
     var subStyle by remember { mutableStateOf(SubtitleStylePreset.CLASSIC_DARK) }
+    var subLanguage by remember { mutableStateOf(SubtitleLanguageOption.ENGLISH) }
+    var subPosition by remember { mutableStateOf(SubtitlePositionPreset.BOTTOM) }
+    var subWordHighlight by remember { mutableStateOf(true) }
+    var subHighlightColor by remember { mutableStateOf(0xFF22D3EE) }
+    var subFont by remember { mutableStateOf(TextFontOption.INTER) }
+    var subAnimation by remember { mutableStateOf(TextAnimationType.NONE) }
     var subtitleText by remember { mutableStateOf("") }
     var subtitleStartMs by remember(playheadMs) { mutableStateOf(playheadMs.toString()) }
     var subtitleEndMs by remember(playheadMs) { mutableStateOf((playheadMs + 2500L).toString()) }
@@ -721,8 +858,44 @@ fun TextEditorScreen(
                         partialText = partialSubtitle,
                         selectedStyle = subStyle,
                         onSelectStyle = { subStyle = it },
-                        onDetectOfflineSlots = { editorViewModel.detectOfflineSubtitleSlots(it) },
-                        onStartDictation = { editorViewModel.startLiveSubtitleDictation(it) },
+                        selectedLanguage = subLanguage,
+                        onSelectLanguage = { lang ->
+                            subLanguage = lang
+                            editorViewModel.refreshSpeechCapability(lang)
+                        },
+                        selectedPosition = subPosition,
+                        onSelectPosition = { subPosition = it },
+                        wordHighlightEnabled = subWordHighlight,
+                        onToggleWordHighlight = { subWordHighlight = it },
+                        highlightColorHex = subHighlightColor,
+                        onSelectHighlightColor = { subHighlightColor = it },
+                        selectedFont = subFont,
+                        onSelectFont = { subFont = it },
+                        selectedAnimation = subAnimation,
+                        onSelectAnimation = { subAnimation = it },
+                        onSplitLongSubtitles = editorViewModel::splitAllLongSubtitles,
+                        onDetectOfflineSlots = {
+                            editorViewModel.detectOfflineSubtitleSlots(
+                                style = it,
+                                language = subLanguage,
+                                position = subPosition,
+                                wordHighlightEnabled = subWordHighlight,
+                                highlightColorHex = subHighlightColor,
+                                font = subFont,
+                                animation = subAnimation
+                            )
+                        },
+                        onStartDictation = {
+                            editorViewModel.startLiveSubtitleDictation(
+                                style = it,
+                                language = subLanguage,
+                                position = subPosition,
+                                wordHighlightEnabled = subWordHighlight,
+                                highlightColorHex = subHighlightColor,
+                                font = subFont,
+                                animation = subAnimation
+                            )
+                        },
                         onStopDictation = { editorViewModel.stopLiveSubtitleDictation() }
                     )
                 }
@@ -791,9 +964,15 @@ fun TextEditorScreen(
                                                 text = subtitleText.trim(),
                                                 startTimeMs = s,
                                                 endTimeMs = e,
+                                                posY = subPosition.posY,
                                                 fontSizeSp = subStyle.fontSizeSp,
                                                 textColorHex = subStyle.textColorHex,
-                                                backgroundColorHex = subStyle.backgroundColorHex
+                                                backgroundColorHex = subStyle.backgroundColorHex,
+                                                wordHighlightEnabled = subWordHighlight,
+                                                highlightColorHex = subHighlightColor,
+                                                font = subFont,
+                                                animation = subAnimation,
+                                                languageTag = subLanguage.bcp47Tag
                                             )
                                         )
                                         subtitleText = ""
@@ -816,7 +995,7 @@ fun TextEditorScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(cue.text, style = MaterialTheme.typography.titleSmall)
                                     Text(
-                                        "${TimeFormatters.formatSrtTimestamp(cue.startTimeMs)} --> ${TimeFormatters.formatSrtTimestamp(cue.endTimeMs)}",
+                                        "${TimeFormatters.formatSrtTimestamp(cue.startTimeMs)} --> ${TimeFormatters.formatSrtTimestamp(cue.endTimeMs)} • ${cue.languageTag}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = StudioCyan
                                     )
@@ -828,7 +1007,7 @@ fun TextEditorScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { editorViewModel.nudgeSubtitleTiming(cue.id, -200L, -200L) }) { Text("<- 0.2s") }
                                 OutlinedButton(onClick = { editorViewModel.nudgeSubtitleTiming(cue.id, 200L, 200L) }) { Text("+0.2s ->") }
-                                OutlinedButton(onClick = { editorViewModel.nudgeSubtitleTiming(cue.id, 0L, 400L) }) { Text("+0.4s Out") }
+                                OutlinedButton(onClick = { editorViewModel.splitSubtitleCue(cue.id) }) { Text("Split") }
                             }
                         }
                     }

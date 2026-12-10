@@ -1,0 +1,326 @@
+package com.example.sypayy.thumbnail
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import com.example.sypayy.domain.FilterPreset
+import com.example.sypayy.domain.ThumbnailElement
+import com.example.sypayy.domain.ThumbnailProject
+import com.example.sypayy.domain.ThumbnailShapeType
+import com.example.sypayy.text.OverlayBitmapRenderer
+import com.example.sypayy.utils.StorageUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+
+enum class ThumbnailExportFormat(val label: String, val ext: String, val mimeType: String) {
+    PNG("PNG (Lossless)", "png", "image/png"),
+    JPEG("JPEG (YouTube <2MB)", "jpg", "image/jpeg")
+}
+
+class ThumbnailEngine(private val context: Context) {
+
+    companion object {
+        const val THUMBNAIL_WIDTH = 1280
+        const val THUMBNAIL_HEIGHT = 720
+    }
+
+    suspend fun extractFrameFromVideo(uriString: String, timeMs: Long): Bitmap? = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(uriString)
+        val retriever = MediaMetadataRetriever()
+        try {
+            if (uri.scheme == "file" && uri.path != null) {
+                retriever.setDataSource(uri.path)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
+            val timeUs = (timeMs.coerceAtLeast(0L) * 1000L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(
+                    timeUs,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    THUMBNAIL_WIDTH,
+                    THUMBNAIL_HEIGHT
+                )
+            } else {
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    suspend fun renderThumbnailBitmap(project: ThumbnailProject): Bitmap = withContext(Dispatchers.IO) {
+        val output = Bitmap.createBitmap(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+
+        // 1. Draw Background (image/video frame or studio backdrop)
+        val bgBitmap = loadBackgroundBitmap(project)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(buildColorMatrix(project))
+        }
+        if (bgBitmap != null) {
+            val srcAspect = bgBitmap.width.toFloat() / bgBitmap.height.coerceAtLeast(1)
+            val dstAspect = THUMBNAIL_WIDTH.toFloat() / THUMBNAIL_HEIGHT
+            val srcRect = if (srcAspect > dstAspect) {
+                val cropW = (bgBitmap.height * dstAspect).toInt()
+                val left = ((bgBitmap.width - cropW) / 2).coerceAtLeast(0)
+                Rect(left, 0, left + cropW, bgBitmap.height)
+            } else {
+                val cropH = (bgBitmap.width / dstAspect).toInt()
+                val top = ((bgBitmap.height - cropH) / 2).coerceAtLeast(0)
+                Rect(0, top, bgBitmap.width, top + cropH)
+            }
+            canvas.drawBitmap(bgBitmap, srcRect, Rect(0, 0, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT), bgPaint)
+            if (!bgBitmap.isRecycled) bgBitmap.recycle()
+        } else {
+            val backdropPaint = Paint().apply {
+                shader = LinearGradient(
+                    0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(),
+                    intArrayOf(Color.parseColor("#18122B"), Color.parseColor("#2E1A47"), Color.parseColor("#0F2027")),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                colorFilter = ColorMatrixColorFilter(buildColorMatrix(project))
+            }
+            canvas.drawRect(0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(), backdropPaint)
+        }
+
+        // Subtle dark vignette for text contrast
+        val vignettePaint = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, THUMBNAIL_HEIGHT.toFloat(),
+                intArrayOf(Color.argb(40, 0, 0, 0), Color.TRANSPARENT, Color.argb(120, 0, 0, 0)),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(), vignettePaint)
+
+        // 2. Render Elements in Layer Order
+        for (el in project.elements) {
+            when (el) {
+                is ThumbnailElement.ShapeElement -> drawShape(canvas, el)
+                is ThumbnailElement.StickerElement -> drawSticker(canvas, el)
+                is ThumbnailElement.TextElement -> drawText(canvas, el)
+            }
+        }
+
+        output
+    }
+
+    suspend fun exportThumbnailToFile(
+        project: ThumbnailProject,
+        format: ThumbnailExportFormat
+    ): Result<File> = withContext(Dispatchers.IO) {
+        try {
+            val bmp = renderThumbnailBitmap(project)
+            val safe = project.title.replace(Regex("[^A-Za-z0-9_\\-]"), "_").ifBlank { "thumbnail" }
+            val dir = File(StorageUtils.getThumbnailsDir(context), "exports").apply { mkdirs() }
+            val outFile = File(dir, "${safe}_${THUMBNAIL_WIDTH}x${THUMBNAIL_HEIGHT}.${format.ext}")
+            FileOutputStream(outFile).use { out ->
+                val compressFmt = if (format == ThumbnailExportFormat.PNG) {
+                    Bitmap.CompressFormat.PNG
+                } else {
+                    Bitmap.CompressFormat.JPEG
+                }
+                bmp.compress(compressFmt, 92, out)
+            }
+            if (!bmp.isRecycled) bmp.recycle()
+            Result.success(outFile)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun copyFileToUri(sourceFile: File, destUri: Uri): Boolean {
+        return try {
+            context.contentResolver.openOutputStream(destUri)?.use { out ->
+                FileInputStream(sourceFile).use { input -> input.copyTo(out) }
+            } != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun loadBackgroundBitmap(project: ThumbnailProject): Bitmap? {
+        val uriStr = project.backgroundUriString ?: return null
+        if (project.backgroundIsVideo) {
+            return extractFrameFromVideo(uriStr, project.backgroundFrameTimeMs)
+        }
+        val uri = Uri.parse(uriStr)
+        return try {
+            if (uri.scheme == "file" && uri.path != null) {
+                BitmapFactory.decodeFile(uri.path)
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun buildColorMatrix(project: ThumbnailProject): ColorMatrix {
+        val cm = ColorMatrix()
+        when (project.backgroundFilter) {
+            FilterPreset.ORIGINAL -> Unit
+            FilterPreset.BW -> cm.setSaturation(0f)
+            FilterPreset.WARM -> cm.postConcat(ColorMatrix().apply { setScale(1.12f, 1.02f, 0.88f, 1f) })
+            FilterPreset.COLD -> cm.postConcat(ColorMatrix().apply { setScale(0.90f, 1.0f, 1.14f, 1f) })
+            FilterPreset.CINEMATIC -> cm.postConcat(ColorMatrix().apply { setScale(0.95f, 1.02f, 1.08f, 1f) })
+            FilterPreset.DRAMATIC -> cm.setSaturation(0.85f)
+            else -> cm.setSaturation(1.1f)
+        }
+        val sat = (1f + project.saturation).coerceIn(0f, 2f)
+        if (sat != 1f) {
+            cm.postConcat(ColorMatrix().apply { setSaturation(sat) })
+        }
+        val cScale = (1f + project.contrast * 0.6f).coerceIn(0.4f, 1.8f)
+        val cTrans = (1f - cScale) * 127.5f + project.brightness * 90f
+        cm.postConcat(
+            ColorMatrix(
+                floatArrayOf(
+                    cScale, 0f, 0f, 0f, cTrans,
+                    0f, cScale, 0f, 0f, cTrans,
+                    0f, 0f, cScale, 0f, cTrans,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        return cm
+    }
+
+    private fun drawShape(canvas: Canvas, el: ThumbnailElement.ShapeElement) {
+        val cx = el.normX.coerceIn(0f, 1f) * THUMBNAIL_WIDTH
+        val cy = el.normY.coerceIn(0f, 1f) * THUMBNAIL_HEIGHT
+        val w = el.widthFraction.coerceIn(0.05f, 0.95f) * THUMBNAIL_WIDTH
+        val h = el.heightFraction.coerceIn(0.05f, 0.95f) * THUMBNAIL_HEIGHT
+        val rect = RectF(-w / 2f, -h / 2f, w / 2f, h / 2f)
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = el.fillColorHex.toInt()
+            alpha = (Color.alpha(el.fillColorHex.toInt()) * el.opacity).toInt().coerceIn(0, 255)
+        }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = el.borderWidthPx
+            color = el.borderColorHex.toInt()
+            alpha = (el.opacity * 255).toInt().coerceIn(0, 255)
+        }
+
+        canvas.save()
+        canvas.translate(cx, cy)
+        canvas.rotate(el.rotationDegrees)
+        when (el.shapeType) {
+            ThumbnailShapeType.RECTANGLE -> {
+                canvas.drawRoundRect(rect, 18f, 18f, fillPaint)
+                if (el.borderWidthPx > 0f) canvas.drawRoundRect(rect, 18f, 18f, strokePaint)
+            }
+            ThumbnailShapeType.PILL_BADGE -> {
+                val radius = h / 2f
+                canvas.drawRoundRect(rect, radius, radius, fillPaint)
+                if (el.borderWidthPx > 0f) canvas.drawRoundRect(rect, radius, radius, strokePaint)
+            }
+            ThumbnailShapeType.CIRCLE -> {
+                val r = minOf(w, h) / 2f
+                canvas.drawCircle(0f, 0f, r, fillPaint)
+                if (el.borderWidthPx > 0f) canvas.drawCircle(0f, 0f, r, strokePaint)
+            }
+            ThumbnailShapeType.ARROW_ACCENT -> {
+                val path = Path().apply {
+                    moveTo(-w * 0.45f, -h * 0.18f)
+                    lineTo(w * 0.12f, -h * 0.18f)
+                    lineTo(w * 0.12f, -h * 0.48f)
+                    lineTo(w * 0.48f, 0f)
+                    lineTo(w * 0.12f, h * 0.48f)
+                    lineTo(w * 0.12f, h * 0.18f)
+                    lineTo(-w * 0.45f, h * 0.18f)
+                    close()
+                }
+                canvas.drawPath(path, fillPaint)
+                if (el.borderWidthPx > 0f) canvas.drawPath(path, strokePaint)
+            }
+        }
+        canvas.restore()
+    }
+
+    private fun drawSticker(canvas: Canvas, el: ThumbnailElement.StickerElement) {
+        val cx = el.normX.coerceIn(0f, 1f) * THUMBNAIL_WIDTH
+        val cy = el.normY.coerceIn(0f, 1f) * THUMBNAIL_HEIGHT
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = el.sizePx.coerceIn(48f, 360f)
+            textAlign = Paint.Align.CENTER
+            alpha = (el.opacity * 255).toInt().coerceIn(0, 255)
+        }
+        canvas.save()
+        canvas.translate(cx, cy)
+        canvas.rotate(el.rotationDegrees)
+        val yOffset = (paint.descent() + paint.ascent()) / 2f
+        canvas.drawText(el.emoji, 0f, -yOffset, paint)
+        canvas.restore()
+    }
+
+    private fun drawText(canvas: Canvas, el: ThumbnailElement.TextElement) {
+        val cx = el.normX.coerceIn(0f, 1f) * THUMBNAIL_WIDTH
+        val cy = el.normY.coerceIn(0f, 1f) * THUMBNAIL_HEIGHT
+        val text = el.text.ifBlank { " " }
+        val maxW = (THUMBNAIL_WIDTH * 0.88f).toInt()
+        val typeface = OverlayBitmapRenderer.resolveTypeface(context, el.font)
+        val alphaVal = (el.opacity * 255).toInt().coerceIn(0, 255)
+
+        val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.typeface = typeface
+            textSize = el.fontSizePx.coerceIn(28f, 240f)
+            color = el.colorHex.toInt()
+            alpha = alphaVal
+            if (el.shadowEnabled) setShadowLayer(12f, 5f, 5f, Color.argb(200, 0, 0, 0))
+        }
+        val layout = StaticLayout.Builder
+            .obtain(text, 0, text.length, fillPaint, maxW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .build()
+
+        canvas.save()
+        canvas.translate(cx, cy)
+        canvas.rotate(el.rotationDegrees)
+        canvas.translate(-maxW / 2f, -layout.height / 2f)
+
+        if (el.outlineWidthPx > 0f) {
+            val strokePaint = TextPaint(fillPaint).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = el.outlineWidthPx
+                color = el.outlineColorHex.toInt()
+                clearShadowLayer()
+            }
+            StaticLayout.Builder
+                .obtain(text, 0, text.length, strokePaint, maxW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .build()
+                .draw(canvas)
+        }
+        layout.draw(canvas)
+        canvas.restore()
+    }
+}

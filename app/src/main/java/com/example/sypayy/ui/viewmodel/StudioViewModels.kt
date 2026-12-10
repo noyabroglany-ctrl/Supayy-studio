@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.sypayy.ai.AiUiState
+import com.example.sypayy.ai.ProviderHealth
 import com.example.sypayy.audio.AudioWaveformExtractor
 import com.example.sypayy.audio.BuiltInAudioTrack
 import com.example.sypayy.audio.StudioAudioLibrary
@@ -13,6 +14,8 @@ import com.example.sypayy.data.ProjectSnapshotSummary
 import com.example.sypayy.data.ProjectSummary
 import com.example.sypayy.data.StudioTemplate
 import com.example.sypayy.database.StudioPreferences
+import com.example.sypayy.director.EditorCommandValidator
+import com.example.sypayy.director.TtsEngineState
 import com.example.sypayy.domain.AspectRatioPreset
 import com.example.sypayy.domain.AudioClip
 import com.example.sypayy.domain.AudioTrackCategory
@@ -20,7 +23,10 @@ import com.example.sypayy.domain.ChromaKeyConfig
 import com.example.sypayy.domain.ColorAdjustments
 import com.example.sypayy.domain.CropRect
 import com.example.sypayy.domain.CustomColorPreset
+import com.example.sypayy.domain.CustomExportProfile
 import com.example.sypayy.domain.CustomTextPreset
+import com.example.sypayy.domain.DirectorChatMessage
+import com.example.sypayy.domain.EditorCommandType
 import com.example.sypayy.domain.EffectSpec
 import com.example.sypayy.domain.ExportConfig
 import com.example.sypayy.domain.ExportedVideoRecord
@@ -33,13 +39,19 @@ import com.example.sypayy.domain.MediaAsset
 import com.example.sypayy.domain.MissingMediaItem
 import com.example.sypayy.domain.MotionTrackPath
 import com.example.sypayy.domain.MotionTrackPoint
+import com.example.sypayy.domain.MusicMoodPreference
 import com.example.sypayy.domain.OverlayClip
 import com.example.sypayy.domain.ResolutionPreset
+import com.example.sypayy.domain.SocialExportPreset
 import com.example.sypayy.domain.SpeedCurvePoint
 import com.example.sypayy.domain.SpeedCurvePreset
 import com.example.sypayy.domain.StickerOverlayItem
 import com.example.sypayy.domain.SubtitleCue
+import com.example.sypayy.domain.SubtitleLanguageOption
+import com.example.sypayy.domain.SubtitlePositionPreset
 import com.example.sypayy.domain.SubtitleStylePreset
+import com.example.sypayy.domain.TextAnimationType
+import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.domain.TextOverlayItem
 import com.example.sypayy.domain.TimelineState
 import com.example.sypayy.domain.TransitionSpec
@@ -54,6 +66,7 @@ import com.example.sypayy.preview.PreviewController
 import com.example.sypayy.speed.SpeedCurveEngine
 import com.example.sypayy.subtitles.SpeechRecognitionStatus
 import com.example.sypayy.text.SrtParser
+import com.example.sypayy.text.SubtitleSplitter
 import com.example.sypayy.timeline.LambdaEditCommand
 import com.example.sypayy.timeline.TimelineEngine
 import com.example.sypayy.timeline.TimelineHistoryManager
@@ -275,6 +288,26 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
 
     private val _aiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
     val aiState: StateFlow<AiUiState> = _aiState.asStateFlow()
+
+    val customExportProfiles: StateFlow<List<CustomExportProfile>> =
+        (container.projectRepository.customExportProfilesFlow ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _chatMessages = MutableStateFlow<List<DirectorChatMessage>>(
+        listOf(
+            DirectorChatMessage(
+                isUser = false,
+                text = "Ask me to adjust brightness, apply filters, switch to 9:16 vertical, add music, add intro titles, or prepare subtitles. Commands are validated and previewed before applying."
+            )
+        )
+    )
+    val chatMessages: StateFlow<List<DirectorChatMessage>> = _chatMessages.asStateFlow()
+
+    private val _isChatBusy = MutableStateFlow(false)
+    val isChatBusy: StateFlow<Boolean> = _isChatBusy.asStateFlow()
+
+    val ttsState: StateFlow<TtsEngineState> = container.voiceNarrationEngine.state
+    val providerHealth: StateFlow<List<ProviderHealth>> = container.aiProviderRegistry.healthList
 
     val preferences: StateFlow<StudioPreferences> = container.settingsRepository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StudioPreferences())
@@ -1251,13 +1284,30 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
         viewModelScope.launch { container.projectRepository.deleteCustomColorPreset(id) }
     }
 
-    fun refreshSpeechCapability() {
-        _speechStatus.value = container.autoSubtitleEngine.checkSpeechCapability()
+    fun refreshSpeechCapability(language: SubtitleLanguageOption = SubtitleLanguageOption.ENGLISH) {
+        _speechStatus.value = container.autoSubtitleEngine.checkSpeechCapability(language)
     }
 
-    fun detectOfflineSubtitleSlots(style: SubtitleStylePreset) {
+    fun detectOfflineSubtitleSlots(
+        style: SubtitleStylePreset,
+        language: SubtitleLanguageOption = SubtitleLanguageOption.ENGLISH,
+        position: SubtitlePositionPreset = SubtitlePositionPreset.BOTTOM,
+        wordHighlightEnabled: Boolean = false,
+        highlightColorHex: Long = 0xFF22D3EE,
+        font: TextFontOption = TextFontOption.INTER,
+        animation: TextAnimationType = TextAnimationType.NONE
+    ) {
         viewModelScope.launch {
-            val cues = container.autoSubtitleEngine.detectTimedSpeechSlotsOffline(_timeline.value, style)
+            val cues = container.autoSubtitleEngine.detectTimedSpeechSlotsOffline(
+                timeline = _timeline.value,
+                style = style,
+                language = language,
+                position = position,
+                wordHighlightEnabled = wordHighlightEnabled,
+                highlightColorHex = highlightColorHex,
+                font = font,
+                animation = animation
+            )
             if (cues.isEmpty()) {
                 _statusBanner.value = "No audio track found to detect subtitle slots."
                 return@launch
@@ -1265,16 +1315,30 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
             commitEdit("Detect ${cues.size} subtitle slots") { state ->
                 state.copy(subtitles = (state.subtitles + cues).sortedBy { it.startTimeMs })
             }
-            _statusBanner.value = "Placed ${cues.size} timed subtitle slots from audio peaks. Edit lines or dictate with mic."
+            _statusBanner.value = "Placed ${cues.size} ${language.label} subtitle slots. Edit lines or dictate with mic."
         }
     }
 
-    fun startLiveSubtitleDictation(style: SubtitleStylePreset) {
+    fun startLiveSubtitleDictation(
+        style: SubtitleStylePreset,
+        language: SubtitleLanguageOption = SubtitleLanguageOption.ENGLISH,
+        position: SubtitlePositionPreset = SubtitlePositionPreset.BOTTOM,
+        wordHighlightEnabled: Boolean = false,
+        highlightColorHex: Long = 0xFF22D3EE,
+        font: TextFontOption = TextFontOption.INTER,
+        animation: TextAnimationType = TextAnimationType.NONE
+    ) {
         val playhead = previewController.playheadMs.value
         _partialSubtitleText.value = ""
         container.autoSubtitleEngine.startLiveDictation(
             startPlayheadMs = playhead,
             style = style,
+            languageTag = language.bcp47Tag,
+            position = position,
+            wordHighlightEnabled = wordHighlightEnabled,
+            highlightColorHex = highlightColorHex,
+            font = font,
+            animation = animation,
             onPartialText = { _partialSubtitleText.value = it },
             onFinalCue = { cue ->
                 _partialSubtitleText.value = ""
@@ -1292,6 +1356,23 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
         container.autoSubtitleEngine.stopDictation()
         _isDictatingSubtitles.value = false
         _partialSubtitleText.value = ""
+    }
+
+    fun splitSubtitleCue(cueId: String) {
+        val cue = _timeline.value.subtitles.firstOrNull { it.id == cueId } ?: return
+        val split = SubtitleSplitter.splitCue(cue)
+        commitEdit("Split subtitle lines") { state ->
+            val rest = state.subtitles.filterNot { it.id == cueId }
+            state.copy(subtitles = (rest + split).sortedBy { it.startTimeMs })
+        }
+    }
+
+    fun splitAllLongSubtitles() {
+        if (_timeline.value.subtitles.isEmpty()) return
+        commitEdit("Auto-split long subtitles") { state ->
+            state.copy(subtitles = SubtitleSplitter.splitAll(state.subtitles))
+        }
+        _statusBanner.value = "Formatted and split long subtitle lines cleanly."
     }
 
     fun nudgeSubtitleTiming(cueId: String, deltaStartMs: Long, deltaEndMs: Long) {
@@ -1360,10 +1441,191 @@ class EditorViewModel(private val container: StudioContainer) : ViewModel() {
         }
     }
 
+    // --- Phase 8: Social Export Presets, AI Project Chat, Device TTS Narration & AI Music Ducking ---
+
+    fun applySocialExportPreset(preset: SocialExportPreset) {
+        commitEdit("Export preset ${preset.label}") { state ->
+            state.copy(aspectRatio = preset.aspectRatio, projectFps = preset.frameRate)
+        }
+        _exportConfig.value = _exportConfig.value.copy(
+            resolution = preset.resolution,
+            frameRate = preset.frameRate,
+            bitratePreset = preset.bitratePreset
+        )
+        _statusBanner.value = "Applied ${preset.label} preset (${preset.subtitle})."
+    }
+
+    fun saveCustomExportProfile(name: String) {
+        val clean = name.trim().ifEmpty { "My Studio Profile" }
+        val profile = CustomExportProfile(
+            name = clean,
+            aspectRatio = _timeline.value.aspectRatio,
+            config = _exportConfig.value
+        )
+        viewModelScope.launch {
+            container.projectRepository.saveCustomExportProfile(profile)
+            _statusBanner.value = "Saved export profile \"$clean\"."
+        }
+    }
+
+    fun applyCustomExportProfile(profile: CustomExportProfile) {
+        commitEdit("Apply profile ${profile.name}") { state ->
+            state.copy(aspectRatio = profile.aspectRatio, projectFps = profile.config.frameRate)
+        }
+        _exportConfig.value = profile.config
+        _statusBanner.value = "Applied profile \"${profile.name}\"."
+    }
+
+    fun deleteCustomExportProfile(id: String) {
+        viewModelScope.launch { container.projectRepository.deleteCustomExportProfile(id) }
+    }
+
+    fun acceptCloudPrivacyNotice() {
+        viewModelScope.launch { container.settingsRepository.setCloudPrivacyNoticeAccepted(true) }
+    }
+
+    fun sendDirectorChatMessage(userMessage: String) {
+        val trimmed = userMessage.trim()
+        if (trimmed.isEmpty() || _isChatBusy.value) return
+        val userMsg = DirectorChatMessage(isUser = true, text = trimmed)
+        _chatMessages.value = _chatMessages.value + userMsg
+        viewModelScope.launch {
+            _isChatBusy.value = true
+            val prefs = preferences.value
+            val allowCloud = prefs.aiAssistantEnabled && !prefs.preferOfflineAi && prefs.cloudPrivacyNoticeAccepted
+            val batch = container.aiDirectorEngine.chatWithDirector(
+                userMessage = trimmed,
+                timeline = _timeline.value,
+                allowCloudAi = allowCloud
+            )
+            val botMsg = DirectorChatMessage(
+                isUser = false,
+                text = batch.assistantReply,
+                proposedBatch = batch
+            )
+            _chatMessages.value = _chatMessages.value + botMsg
+            _isChatBusy.value = false
+        }
+    }
+
+    fun toggleProposedCommand(messageId: String, commandId: String) {
+        _chatMessages.value = _chatMessages.value.map { msg ->
+            if (msg.id != messageId || msg.proposedBatch == null) msg
+            else msg.copy(
+                proposedBatch = msg.proposedBatch.copy(
+                    commands = msg.proposedBatch.commands.map { cmd ->
+                        if (cmd.id == commandId) cmd.copy(selected = !cmd.selected) else cmd
+                    }
+                )
+            )
+        }
+    }
+
+    fun applyProposedCommands(messageId: String) {
+        val msg = _chatMessages.value.firstOrNull { it.id == messageId } ?: return
+        val batch = msg.proposedBatch ?: return
+        val selected = batch.commands.filter { it.selected }
+        if (selected.isEmpty()) return
+
+        val selectedClipId = _selectedClipIds.value.firstOrNull()
+        val syncCommands = selected.filter {
+            it.type != EditorCommandType.ADD_BACKGROUND_MUSIC &&
+                it.type != EditorCommandType.ADD_SUBTITLES_FROM_SPEECH
+        }
+        if (syncCommands.isNotEmpty()) {
+            commitEdit("AI Assistant (${syncCommands.size} edit(s))") { state ->
+                EditorCommandValidator.applyValidatedCommands(state, syncCommands, selectedClipId)
+            }
+        }
+        val bgmCmd = selected.firstOrNull { it.type == EditorCommandType.ADD_BACKGROUND_MUSIC }
+        if (bgmCmd != null) {
+            val mood = MusicMoodPreference.entries.firstOrNull { it.trackId == bgmCmd.stringValue }
+                ?: MusicMoodPreference.AUTO
+            applyAiMusicRecommendation(mood)
+        }
+        if (selected.any { it.type == EditorCommandType.ADD_SUBTITLES_FROM_SPEECH }) {
+            detectOfflineSubtitleSlots(SubtitleStylePreset.CLASSIC_DARK)
+        }
+
+        _chatMessages.value = _chatMessages.value.map {
+            if (it.id == messageId) it.copy(isApplied = true) else it
+        }
+        _statusBanner.value = "Applied ${selected.size} AI command(s). Tap Undo anytime to revert."
+    }
+
+    fun applyAiMusicRecommendation(mood: MusicMoodPreference = MusicMoodPreference.AUTO) {
+        viewModelScope.launch {
+            val rec = container.aiMusicAssistant.recommendAudioPlan(_timeline.value, emptyList(), mood)
+            if (rec == null) {
+                _statusBanner.value = "No music added."
+                return@launch
+            }
+            val updated = container.aiMusicAssistant.materializeRecommendation(_timeline.value, rec, includeSfx = true)
+            commitEdit("AI Music (${rec.bgmTrack.title})") { updated }
+            _statusBanner.value = rec.rationale
+        }
+    }
+
+    fun initVoiceNarration() {
+        container.voiceNarrationEngine.ensureInitialized()
+    }
+
+    fun checkTtsLanguageAvailability(language: SubtitleLanguageOption): String {
+        return container.voiceNarrationEngine.checkLanguageAvailability(language)
+    }
+
+    fun previewTtsNarration(
+        text: String,
+        language: SubtitleLanguageOption,
+        speed: Float,
+        pitch: Float,
+        voiceId: String?
+    ) {
+        container.voiceNarrationEngine.speakPreview(text, language, speed, pitch, voiceId)
+    }
+
+    fun stopTtsPreview() {
+        container.voiceNarrationEngine.stopPreviewPlayback()
+    }
+
+    fun synthesizeNarrationToVoiceOver(
+        text: String,
+        language: SubtitleLanguageOption,
+        speed: Float,
+        pitch: Float,
+        voiceId: String?
+    ) {
+        val startMs = previewController.playheadMs.value
+        viewModelScope.launch {
+            val res = container.voiceNarrationEngine.synthesizeToAudioAsset(text, language, speed, pitch, voiceId)
+            res.onSuccess { asset ->
+                val peaks = AudioWaveformExtractor.extractPeaks(container.appContext, asset.uriString)
+                val clip = AudioClip(
+                    uriString = asset.uriString,
+                    name = "TTS (${language.label})",
+                    category = AudioTrackCategory.VOICE_OVER,
+                    sourceDurationMs = asset.durationMs.coerceAtLeast(1000L),
+                    trimStartMs = 0L,
+                    trimEndMs = asset.durationMs.coerceAtLeast(1000L),
+                    timelineStartMs = startMs,
+                    waveformPeaks = peaks
+                )
+                commitEdit("AI Narration (${language.label})") { state ->
+                    state.copy(audioClips = state.audioClips + clip)
+                }
+                _selectedAudioId.value = clip.id
+                _statusBanner.value = "Synthesized narration & added to Voice-Over track."
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "TTS synthesis failed."
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         container.voiceOverRecorder.stopAndDiscard()
         container.autoSubtitleEngine.stopDictation()
+        container.voiceNarrationEngine.release()
         previewController.release()
     }
 }
@@ -1372,11 +1634,31 @@ class SettingsViewModel(private val container: StudioContainer) : ViewModel() {
     val preferences: StateFlow<StudioPreferences> = container.settingsRepository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StudioPreferences())
 
+    val providerHealth: StateFlow<List<ProviderHealth>> = container.aiProviderRegistry.healthList
+
     private val _cacheSizeBytes = MutableStateFlow(StorageUtils.calculateCacheSizeBytes(container.appContext))
     val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
 
     val availableStorageBytes: Long
         get() = StorageUtils.getAvailableInternalBytes(container.appContext)
+
+    init {
+        refreshProviderHealth()
+    }
+
+    fun refreshProviderHealth() {
+        val prefs = preferences.value
+        val speech = container.autoSubtitleEngine.checkSpeechCapability()
+        val ttsState = container.voiceNarrationEngine.state.value
+        container.aiProviderRegistry.refreshDiagnostics(
+            cloudAiEnabled = prefs.aiAssistantEnabled,
+            preferOffline = prefs.preferOfflineAi,
+            speechAvailable = speech.isServiceAvailable,
+            speechOnDevice = speech.isOnDeviceAvailable,
+            ttsReady = ttsState.isReady,
+            ttsVoiceCount = ttsState.voices.size
+        )
+    }
 
     fun setDefaultResolution(res: ResolutionPreset) = viewModelScope.launch {
         container.settingsRepository.setDefaultResolution(res)
@@ -1408,6 +1690,16 @@ class SettingsViewModel(private val container: StudioContainer) : ViewModel() {
 
     fun setAiAssistantEnabled(enabled: Boolean) = viewModelScope.launch {
         container.settingsRepository.setAiAssistantEnabled(enabled)
+        refreshProviderHealth()
+    }
+
+    fun setPreferOfflineAi(enabled: Boolean) = viewModelScope.launch {
+        container.settingsRepository.setPreferOfflineAi(enabled)
+        refreshProviderHealth()
+    }
+
+    fun setCloudPrivacyNoticeAccepted(accepted: Boolean) = viewModelScope.launch {
+        container.settingsRepository.setCloudPrivacyNoticeAccepted(accepted)
     }
 
     fun setProfileName(name: String) = viewModelScope.launch {
@@ -1428,6 +1720,8 @@ class StudioViewModelFactory(private val container: StudioContainer) : ViewModel
             modelClass.isAssignableFrom(HomeViewModel::class.java) -> HomeViewModel(container) as T
             modelClass.isAssignableFrom(EditorViewModel::class.java) -> EditorViewModel(container) as T
             modelClass.isAssignableFrom(SettingsViewModel::class.java) -> SettingsViewModel(container) as T
+            modelClass.isAssignableFrom(DirectorViewModel::class.java) -> DirectorViewModel(container) as T
+            modelClass.isAssignableFrom(ThumbnailViewModel::class.java) -> ThumbnailViewModel(container) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }

@@ -24,6 +24,8 @@ data class StudioPreferences(
     val proxyPreviewForLowRam: Boolean = true,
     val hardwareAccelerationEnabled: Boolean = true,
     val aiAssistantEnabled: Boolean = true,
+    val preferOfflineAi: Boolean = false,
+    val cloudPrivacyNoticeAccepted: Boolean = false,
     val lastOpenedProjectId: String? = null,
     val editorProfileName: String = "Creator"
 )
@@ -38,6 +40,8 @@ class SettingsRepository(private val context: Context) {
         val PROXY_PREVIEW = booleanPreferencesKey("proxy_preview")
         val HARDWARE_ACCEL = booleanPreferencesKey("hardware_accel")
         val AI_ENABLED = booleanPreferencesKey("ai_enabled")
+        val PREFER_OFFLINE_AI = booleanPreferencesKey("prefer_offline_ai")
+        val CLOUD_PRIVACY_ACCEPTED = booleanPreferencesKey("cloud_privacy_accepted")
         val LAST_PROJECT_ID = stringPreferencesKey("last_project_id")
         val PROFILE_NAME = stringPreferencesKey("profile_name")
     }
@@ -56,6 +60,8 @@ class SettingsRepository(private val context: Context) {
             proxyPreviewForLowRam = prefs[Keys.PROXY_PREVIEW] ?: true,
             hardwareAccelerationEnabled = prefs[Keys.HARDWARE_ACCEL] ?: true,
             aiAssistantEnabled = prefs[Keys.AI_ENABLED] ?: true,
+            preferOfflineAi = prefs[Keys.PREFER_OFFLINE_AI] ?: false,
+            cloudPrivacyNoticeAccepted = prefs[Keys.CLOUD_PRIVACY_ACCEPTED] ?: false,
             lastOpenedProjectId = prefs[Keys.LAST_PROJECT_ID],
             editorProfileName = prefs[Keys.PROFILE_NAME] ?: "Creator"
         )
@@ -91,6 +97,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAiAssistantEnabled(enabled: Boolean) {
         context.studioDataStore.edit { it[Keys.AI_ENABLED] = enabled }
+    }
+
+    suspend fun setPreferOfflineAi(preferOffline: Boolean) {
+        context.studioDataStore.edit { it[Keys.PREFER_OFFLINE_AI] = preferOffline }
+    }
+
+    suspend fun setCloudPrivacyNoticeAccepted(accepted: Boolean) {
+        context.studioDataStore.edit { it[Keys.CLOUD_PRIVACY_ACCEPTED] = accepted }
     }
 
     suspend fun setLastOpenedProjectId(projectId: String?) {

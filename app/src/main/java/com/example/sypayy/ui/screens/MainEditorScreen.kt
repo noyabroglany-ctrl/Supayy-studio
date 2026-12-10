@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.Filter
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Gradient
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.MusicNote
@@ -75,6 +77,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -116,9 +119,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -134,12 +140,14 @@ import com.example.sypayy.domain.AspectRatioPreset
 import com.example.sypayy.domain.AudioClip
 import com.example.sypayy.domain.AudioTrackCategory
 import com.example.sypayy.domain.CropRect
+import com.example.sypayy.domain.DirectorChatMessage
 import com.example.sypayy.domain.KeyframeProperty
 import com.example.sypayy.domain.MaskShape
 import com.example.sypayy.domain.MotionTrackPath
 import com.example.sypayy.domain.OverlayClip
 import com.example.sypayy.domain.StickerOverlayItem
 import com.example.sypayy.domain.StickerSourceType
+import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.domain.TextOverlayItem
 import com.example.sypayy.domain.TimelineState
 import com.example.sypayy.domain.TransitionSpec
@@ -205,7 +213,9 @@ fun MainEditorScreen(
     onOpenTextEditor: () -> Unit,
     onOpenEffects: () -> Unit,
     onOpenFilters: () -> Unit,
-    onOpenExport: () -> Unit
+    onOpenExport: () -> Unit,
+    onOpenAiDirector: () -> Unit = {},
+    onOpenThumbnailDesigner: () -> Unit = {}
 ) {
     LaunchedEffect(projectId) {
         editorViewModel.loadProject(projectId)
@@ -242,7 +252,8 @@ fun MainEditorScreen(
     val prefs by editorViewModel.preferences.collectAsStateWithLifecycle()
     val statusBanner by editorViewModel.statusBanner.collectAsStateWithLifecycle()
     val clipboardClip by editorViewModel.clipboardClip.collectAsStateWithLifecycle()
-    val aiState by editorViewModel.aiState.collectAsStateWithLifecycle()
+    val chatMessages by editorViewModel.chatMessages.collectAsStateWithLifecycle()
+    val isChatBusy by editorViewModel.isChatBusy.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusBanner) {
@@ -324,6 +335,12 @@ fun MainEditorScreen(
                             contentDescription = "Project Recovery & Backup",
                             tint = if (missingMediaItems.isNotEmpty()) StudioError else StudioCyan
                         )
+                    }
+                    IconButton(
+                        onClick = onOpenThumbnailDesigner,
+                        modifier = Modifier.testTag("open_thumbnail_button")
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = "1280x720 Thumbnail Studio", tint = StudioCyan)
                     }
                     IconButton(
                         onClick = { sheetMode = EditorSheetMode.AI_ASSISTANT },
@@ -526,23 +543,62 @@ fun MainEditorScreen(
                             )
                         }
 
-                        // Live Subtitles at current playhead
+                        // Live Subtitles at current playhead (with word-highlight & Top/Middle/Bottom position)
                         timeline.subtitles.filter {
                             playheadMs in it.startTimeMs..it.endTimeMs
                         }.forEach { cue ->
+                            val boxAlign = when {
+                                cue.posY < 0.30f -> Alignment.TopCenter
+                                cue.posY < 0.65f -> Alignment.Center
+                                else -> Alignment.BottomCenter
+                            }
+                            val subFontFamily = when (cue.font) {
+                                TextFontOption.SPACE_GROTESK -> SpaceGroteskFontFamily
+                                TextFontOption.BEBAS_NEUE -> BebasNeueFontFamily
+                                TextFontOption.PLAYFAIR_DISPLAY -> PlayfairDisplayFontFamily
+                                TextFontOption.JETBRAINS_MONO -> JetBrainsMonoFontFamily
+                                else -> InterFontFamily
+                            }
+                            val annotated = remember(cue, playheadMs) {
+                                if (!cue.wordHighlightEnabled) {
+                                    buildAnnotatedString { append(cue.text) }
+                                } else {
+                                    val words = Regex("\\S+").findAll(cue.text).toList()
+                                    val dur = (cue.endTimeMs - cue.startTimeMs).coerceAtLeast(1L).toFloat()
+                                    val prog = ((playheadMs - cue.startTimeMs).toFloat() / dur).coerceIn(0f, 0.999f)
+                                    val activeIdx = if (words.isEmpty()) -1 else (prog * words.size).toInt().coerceIn(0, words.lastIndex)
+                                    buildAnnotatedString {
+                                        var cursor = 0
+                                        words.forEachIndexed { idx, match ->
+                                            if (match.range.first > cursor) {
+                                                append(cue.text.substring(cursor, match.range.first))
+                                            }
+                                            if (idx == activeIdx) {
+                                                withStyle(SpanStyle(color = Color(cue.highlightColorHex.toInt()), fontWeight = FontWeight.Bold)) {
+                                                    append(match.value)
+                                                }
+                                            } else {
+                                                append(match.value)
+                                            }
+                                            cursor = match.range.last + 1
+                                        }
+                                        if (cursor < cue.text.length) append(cue.text.substring(cursor))
+                                    }
+                                }
+                            }
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
+                                    .align(boxAlign)
                                     .padding(horizontal = 16.dp, vertical = 14.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(Color(cue.backgroundColorHex.toInt()))
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = cue.text,
+                                    text = annotated,
                                     color = Color(cue.textColorHex.toInt()),
                                     fontSize = (cue.fontSizeSp * 0.72f).sp,
-                                    fontFamily = InterFontFamily
+                                    fontFamily = subFontFamily
                                 )
                             }
                         }
@@ -847,13 +903,22 @@ fun MainEditorScreen(
                     )
                 }
                 EditorSheetMode.AI_ASSISTANT -> {
-                    AiAssistantSheet(
-                        aiState = aiState,
-                        aiEnabled = prefs.aiAssistantEnabled,
-                        onSendPrompt = editorViewModel::askAiAssistant,
-                        onApplyAspect = { label ->
-                            val match = AspectRatioPreset.entries.firstOrNull { it.label == label }
-                            if (match != null) editorViewModel.setAspectRatio(match)
+                    AiProjectChatSheet(
+                        messages = chatMessages,
+                        isBusy = isChatBusy,
+                        aiEnabled = prefs.aiAssistantEnabled && !prefs.preferOfflineAi,
+                        privacyAccepted = prefs.cloudPrivacyNoticeAccepted,
+                        onAcceptPrivacy = editorViewModel::acceptCloudPrivacyNotice,
+                        onSendMessage = editorViewModel::sendDirectorChatMessage,
+                        onToggleCommand = editorViewModel::toggleProposedCommand,
+                        onApplyCommands = editorViewModel::applyProposedCommands,
+                        onOpenFullDirector = {
+                            sheetMode = EditorSheetMode.NONE
+                            onOpenAiDirector()
+                        },
+                        onOpenThumbnailStudio = {
+                            sheetMode = EditorSheetMode.NONE
+                            onOpenThumbnailDesigner()
                         }
                     )
                 }
@@ -1823,97 +1888,165 @@ private fun PipOverlayEditorSheet(
 }
 
 @Composable
-private fun AiAssistantSheet(
-    aiState: AiUiState,
+private fun AiProjectChatSheet(
+    messages: List<DirectorChatMessage>,
+    isBusy: Boolean,
     aiEnabled: Boolean,
-    onSendPrompt: (String) -> Unit,
-    onApplyAspect: (String) -> Unit
+    privacyAccepted: Boolean,
+    onAcceptPrivacy: () -> Unit,
+    onSendMessage: (String) -> Unit,
+    onToggleCommand: (messageId: String, commandId: String) -> Unit,
+    onApplyCommands: (messageId: String) -> Unit,
+    onOpenFullDirector: () -> Unit,
+    onOpenThumbnailStudio: () -> Unit
 ) {
-    var prompt by remember { mutableStateOf("Suggest pacing, transitions, music placement, and title ideas for an engaging short reel.") }
+    var input by remember { mutableStateOf("") }
+    val quickPrompts = listOf(
+        "Make this clip brighter",
+        "Make the video vertical",
+        "Add subtitles",
+        "Add background music",
+        "Create a cinematic intro"
+    )
+
     Column(
         modifier = Modifier
-            .padding(20.dp)
+            .fillMaxWidth()
+            .padding(16.dp)
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("AI Studio Assistant (Optional)", style = MaterialTheme.typography.titleLarge)
-        Text(
-            if (aiEnabled) "Powered by Firebase AI Logic (Gemini). No API key required. Core editing remains 100% offline."
-            else "AI Assistant is currently turned off in Settings. Basic editing works fully offline.",
-            style = MaterialTheme.typography.bodySmall,
-            color = StudioTextSecondary
-        )
-        OutlinedTextField(
-            value = prompt,
-            onValueChange = { prompt = it },
-            label = { Text("Ask for editing instructions, titles, or pacing") },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(
-            onClick = { onSendPrompt(prompt) },
-            enabled = aiEnabled && aiState !is AiUiState.Loading,
-            colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Generate Editing Plan")
+            Text("Sypayy AI Project Assistant", style = MaterialTheme.typography.titleLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = onOpenFullDirector) { Text("Director") }
+                TextButton(onClick = onOpenThumbnailStudio) { Text("Thumb") }
+            }
         }
 
-        when (aiState) {
-            AiUiState.Idle -> Unit
-            AiUiState.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = StudioCyan)
-                Spacer(Modifier.width(8.dp))
-                Text("Analyzing timeline with Gemini...")
-            }
-            is AiUiState.Streaming -> Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = StudioCyan)
-                Spacer(Modifier.width(8.dp))
-                Text("Receiving AI plan (${aiState.partialChars} chars)...")
-            }
-            is AiUiState.Error -> Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0x33EF4444))
+        if (!privacyAccepted && aiEnabled) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0x2822D3EE)),
+                modifier = Modifier.fillMaxWidth().border(1.dp, StudioCyan, RoundedCornerShape(12.dp))
             ) {
-                Text(aiState.message, modifier = Modifier.padding(12.dp), color = StudioError)
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Cloud AI Privacy Notice: When enabled, only your prompt & timeline metadata (durations, titles, filter names) are sent to Firebase AI Logic (Gemini). Raw video files stay on your device.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Button(
+                        onClick = onAcceptPrivacy,
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("Allow Cloud AI Prompts")
+                    }
+                }
             }
-            is AiUiState.Success -> {
-                val plan = aiState.plan
-                Card(colors = CardDefaults.cardColors(containerColor = StudioSurfaceElevated)) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Title Ideas", style = MaterialTheme.typography.titleSmall, color = StudioCyan)
-                        plan.titleIdeas.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+        } else {
+            Text(
+                if (aiEnabled) "Cloud Gemini + Local Command Parser ready. Review proposed edits before applying (Undoable)."
+                else "Offline Mode active: Local command parser converts requests safely with zero network.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioTextSecondary
+            )
+        }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Recommended Ratio: ${plan.recommendedAspectRatio}", style = MaterialTheme.typography.titleSmall)
-                            TextButton(onClick = { onApplyAspect(plan.recommendedAspectRatio) }) {
-                                Text("Apply")
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(quickPrompts) { qp ->
+                FilterChip(
+                    selected = false,
+                    onClick = { onSendMessage(qp) },
+                    label = { Text(qp) }
+                )
+            }
+        }
+
+        messages.forEach { msg ->
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (msg.isUser) Color(0x338B5CF6) else StudioSurfaceElevated
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (msg.isUser) "You" else "Sypayy Assistant",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (msg.isUser) StudioViolet else StudioCyan
+                    )
+                    Text(msg.text, style = MaterialTheme.typography.bodySmall)
+
+                    val batch = msg.proposedBatch
+                    if (batch != null && batch.commands.isNotEmpty()) {
+                        batch.commands.forEach { cmd ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleCommand(msg.id, cmd.id) }
+                            ) {
+                                Checkbox(
+                                    checked = cmd.selected,
+                                    onCheckedChange = { onToggleCommand(msg.id, cmd.id) }
+                                )
+                                Text(cmd.summary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                             }
                         }
-
-                        Text("Clip Arrangement", style = MaterialTheme.typography.titleSmall, color = StudioCyan)
-                        Text(plan.clipArrangementAdvice, style = MaterialTheme.typography.bodySmall)
-
-                        Text("Music Placement", style = MaterialTheme.typography.titleSmall, color = StudioCyan)
-                        Text(plan.musicPlacementAdvice, style = MaterialTheme.typography.bodySmall)
-
-                        Text("Subtitle Timing", style = MaterialTheme.typography.titleSmall, color = StudioCyan)
-                        Text(plan.subtitleTimingAdvice, style = MaterialTheme.typography.bodySmall)
-
-                        Text("Suggested Transitions", style = MaterialTheme.typography.titleSmall, color = StudioCyan)
-                        Text(plan.transitionSuggestions.joinToString(", "), style = MaterialTheme.typography.bodySmall)
-
-                        Text("Step-by-Step Instructions", style = MaterialTheme.typography.titleSmall, color = StudioCyan)
-                        plan.stepByStepInstructions.forEachIndexed { idx, step ->
-                            Text("${idx + 1}. $step", style = MaterialTheme.typography.bodySmall)
+                        if (batch.warnings.isNotEmpty()) {
+                            batch.warnings.forEach { w ->
+                                Text("Skipped: $w", style = MaterialTheme.typography.labelSmall, color = StudioError)
+                            }
+                        }
+                        Button(
+                            onClick = { onApplyCommands(msg.id) },
+                            enabled = !msg.isApplied && batch.commands.any { it.selected },
+                            colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
+                            modifier = Modifier.fillMaxWidth().testTag("apply_ai_chat_commands")
+                        ) {
+                            Text(if (msg.isApplied) "Applied (Use Undo to Revert)" else "Apply Selected Edits")
                         }
                     }
                 }
             }
         }
+
+        if (isBusy) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = StudioCyan)
+                Spacer(Modifier.width(8.dp))
+                Text("Planning validated timeline edits...", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                placeholder = { Text("Type an editing command...") },
+                singleLine = true,
+                modifier = Modifier.weight(1f).testTag("ai_chat_input")
+            )
+            IconButton(
+                onClick = {
+                    val txt = input
+                    input = ""
+                    onSendMessage(txt)
+                },
+                enabled = input.isNotBlank() && !isBusy,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(StudioViolet)
+                    .testTag("ai_chat_send_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send AI command", tint = Color.White)
+            }
+        }
     }
 }
+

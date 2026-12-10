@@ -313,6 +313,21 @@ data class TextOverlayItem(
 }
 
 @Serializable
+enum class SubtitlePositionPreset(val label: String, val posY: Float) {
+    TOP("Top", 0.14f),
+    MIDDLE("Middle", 0.50f),
+    BOTTOM("Bottom", 0.84f)
+}
+
+@Serializable
+enum class SubtitleLanguageOption(val label: String, val bcp47Tag: String) {
+    ENGLISH("English", "en-US"),
+    TURKMEN("Türkmençe", "tk-TM"),
+    RUSSIAN("Русский", "ru-RU"),
+    TURKISH("Türkçe", "tr-TR")
+}
+
+@Serializable
 data class SubtitleCue(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
@@ -321,7 +336,12 @@ data class SubtitleCue(
     val posY: Float = 0.84f,
     val fontSizeSp: Float = 18f,
     val textColorHex: Long = 0xFFFFFFFF,
-    val backgroundColorHex: Long = 0xAA101014
+    val backgroundColorHex: Long = 0xAA101014,
+    val wordHighlightEnabled: Boolean = false,
+    val highlightColorHex: Long = 0xFF22D3EE,
+    val font: TextFontOption = TextFontOption.INTER,
+    val animation: TextAnimationType = TextAnimationType.NONE,
+    val languageTag: String = "en-US"
 )
 
 @Serializable
@@ -419,6 +439,32 @@ enum class BitratePreset(val label: String, val bitsPerSecond: Int?) {
     HIGH("High (20 Mbps)", 20_000_000),
     CUSTOM("Custom", 12_000_000)
 }
+
+@Serializable
+enum class SocialExportPreset(
+    val label: String,
+    val subtitle: String,
+    val aspectRatio: AspectRatioPreset,
+    val resolution: ResolutionPreset,
+    val frameRate: Int,
+    val bitratePreset: BitratePreset
+) {
+    YOUTUBE_1080P("YouTube 1080p", "16:9 • 1080p • 30 FPS", AspectRatioPreset.RATIO_16_9, ResolutionPreset.RES_1080P, 30, BitratePreset.HIGH),
+    YOUTUBE_SHORTS("YouTube Shorts", "9:16 • 1080×1920 • 60 FPS", AspectRatioPreset.RATIO_9_16, ResolutionPreset.RES_1080P, 60, BitratePreset.MEDIUM),
+    INSTAGRAM_REELS("Instagram Reels", "9:16 • 1080p • 30 FPS", AspectRatioPreset.RATIO_9_16, ResolutionPreset.RES_1080P, 30, BitratePreset.MEDIUM),
+    TIKTOK("TikTok", "9:16 • 1080p • 30 FPS", AspectRatioPreset.RATIO_9_16, ResolutionPreset.RES_1080P, 30, BitratePreset.MEDIUM),
+    INSTAGRAM_FEED_1_1("IG Feed 1:1", "1:1 • 1080×1080 • 30 FPS", AspectRatioPreset.RATIO_1_1, ResolutionPreset.RES_1080P, 30, BitratePreset.MEDIUM),
+    INSTAGRAM_FEED_4_5("IG Feed 4:5", "4:5 • 1080×1350 • 30 FPS", AspectRatioPreset.RATIO_4_5, ResolutionPreset.RES_1080P, 30, BitratePreset.MEDIUM)
+}
+
+@Serializable
+data class CustomExportProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val aspectRatio: AspectRatioPreset,
+    val config: ExportConfig,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
 
 @Serializable
 data class ExportConfig(

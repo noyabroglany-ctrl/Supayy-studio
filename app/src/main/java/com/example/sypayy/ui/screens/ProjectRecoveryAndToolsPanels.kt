@@ -62,13 +62,18 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.compose.material3.Switch
 import com.example.sypayy.data.ProjectSnapshotSummary
 import com.example.sypayy.domain.ColorAdjustments
 import com.example.sypayy.domain.CurvePoint
 import com.example.sypayy.domain.CustomColorPreset
 import com.example.sypayy.domain.MissingMediaItem
 import com.example.sypayy.domain.RgbCurveSpec
+import com.example.sypayy.domain.SubtitleLanguageOption
+import com.example.sypayy.domain.SubtitlePositionPreset
 import com.example.sypayy.domain.SubtitleStylePreset
+import com.example.sypayy.domain.TextAnimationType
+import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.subtitles.SpeechRecognitionStatus
 import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioCyan
@@ -224,6 +229,19 @@ fun AutoSubtitlePanel(
     partialText: String,
     selectedStyle: SubtitleStylePreset,
     onSelectStyle: (SubtitleStylePreset) -> Unit,
+    selectedLanguage: SubtitleLanguageOption = SubtitleLanguageOption.ENGLISH,
+    onSelectLanguage: (SubtitleLanguageOption) -> Unit = {},
+    selectedPosition: SubtitlePositionPreset = SubtitlePositionPreset.BOTTOM,
+    onSelectPosition: (SubtitlePositionPreset) -> Unit = {},
+    wordHighlightEnabled: Boolean = false,
+    onToggleWordHighlight: (Boolean) -> Unit = {},
+    highlightColorHex: Long = 0xFF22D3EE,
+    onSelectHighlightColor: (Long) -> Unit = {},
+    selectedFont: TextFontOption = TextFontOption.INTER,
+    onSelectFont: (TextFontOption) -> Unit = {},
+    selectedAnimation: TextAnimationType = TextAnimationType.NONE,
+    onSelectAnimation: (TextAnimationType) -> Unit = {},
+    onSplitLongSubtitles: () -> Unit = {},
     onDetectOfflineSlots: (SubtitleStylePreset) -> Unit,
     onStartDictation: (SubtitleStylePreset) -> Unit,
     onStopDictation: () -> Unit
@@ -249,12 +267,34 @@ fun AutoSubtitlePanel(
             .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Auto Subtitles & Voice Dictation", style = MaterialTheme.typography.titleMedium)
+            Text("Smart Subtitle Studio & Speech Recognition", style = MaterialTheme.typography.titleMedium)
             Text(
                 text = speechStatus.statusMessage,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (speechStatus.isOnDeviceAvailable) StudioCyan else StudioTextSecondary
             )
+
+            Text("Language (EN / TK / RU / TR)", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SubtitleLanguageOption.entries) { lang ->
+                    FilterChip(
+                        selected = selectedLanguage == lang,
+                        onClick = { onSelectLanguage(lang) },
+                        label = { Text(lang.label) }
+                    )
+                }
+            }
+
+            Text("Position & Style", style = MaterialTheme.typography.labelMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SubtitlePositionPreset.entries.forEach { pos ->
+                    FilterChip(
+                        selected = selectedPosition == pos,
+                        onClick = { onSelectPosition(pos) },
+                        label = { Text(pos.label) }
+                    )
+                }
+            }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(SubtitleStylePreset.entries) { style ->
@@ -262,6 +302,46 @@ fun AutoSubtitlePanel(
                         selected = selectedStyle == style,
                         onClick = { onSelectStyle(style) },
                         label = { Text(style.label) }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Dynamic Word Highlight", style = MaterialTheme.typography.bodySmall)
+                Switch(checked = wordHighlightEnabled, onCheckedChange = onToggleWordHighlight)
+            }
+            if (wordHighlightEnabled) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0xFF22D3EEL to "Cyan", 0xFFFACC15L to "Gold", 0xFF8B5CF6L to "Violet", 0xFF10B981L to "Emerald").forEach { (hex, lbl) ->
+                        FilterChip(
+                            selected = highlightColorHex == hex,
+                            onClick = { onSelectHighlightColor(hex) },
+                            label = { Text(lbl) }
+                        )
+                    }
+                }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf(TextFontOption.INTER, TextFontOption.SPACE_GROTESK, TextFontOption.BEBAS_NEUE, TextFontOption.PLAYFAIR_DISPLAY)) { f ->
+                    FilterChip(
+                        selected = selectedFont == f,
+                        onClick = { onSelectFont(f) },
+                        label = { Text(f.label) }
+                    )
+                }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf(TextAnimationType.NONE, TextAnimationType.POP_UP, TextAnimationType.FADE_IN, TextAnimationType.WORD_BY_WORD)) { anim ->
+                    FilterChip(
+                        selected = selectedAnimation == anim,
+                        onClick = { onSelectAnimation(anim) },
+                        label = { Text(anim.label) }
                     )
                 }
             }
@@ -305,6 +385,13 @@ fun AutoSubtitlePanel(
                     Spacer(Modifier.width(4.dp))
                     Text(if (isDictating) "Stop Dictate" else "Dictate Cue")
                 }
+            }
+
+            OutlinedButton(
+                onClick = onSplitLongSubtitles,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Auto-Split Long Subtitle Lines")
             }
         }
     }

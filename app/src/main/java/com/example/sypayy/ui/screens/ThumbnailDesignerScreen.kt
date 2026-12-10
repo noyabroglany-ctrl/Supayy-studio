@@ -1,0 +1,429 @@
+package com.example.sypayy.ui.screens
+
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SaveAs
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.sypayy.domain.FilterPreset
+import com.example.sypayy.domain.TextFontOption
+import com.example.sypayy.domain.ThumbnailElement
+import com.example.sypayy.domain.ThumbnailShapeType
+import com.example.sypayy.thumbnail.ThumbnailExportFormat
+import com.example.sypayy.ui.viewmodel.ThumbnailViewModel
+import com.example.ui.theme.StudioBackground
+import com.example.ui.theme.StudioBorder
+import com.example.ui.theme.StudioCyan
+import com.example.ui.theme.StudioError
+import com.example.ui.theme.StudioSurface
+import com.example.ui.theme.StudioViolet
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ThumbnailDesignerScreen(
+    projectId: String?,
+    thumbnailViewModel: ThumbnailViewModel,
+    onBack: () -> Unit
+) {
+    LaunchedEffect(projectId) {
+        thumbnailViewModel.loadProjectClips(projectId)
+    }
+
+    val context = LocalContext.current
+    val project by thumbnailViewModel.thumbnailProject.collectAsStateWithLifecycle()
+    val savedThumbnails by thumbnailViewModel.savedThumbnails.collectAsStateWithLifecycle()
+    val selectedId by thumbnailViewModel.selectedElementId.collectAsStateWithLifecycle()
+    val projectClips by thumbnailViewModel.projectVideoClips.collectAsStateWithLifecycle()
+    val previewBmp by thumbnailViewModel.previewBitmap.collectAsStateWithLifecycle()
+    val isBusy by thumbnailViewModel.isBusy.collectAsStateWithLifecycle()
+    val status by thumbnailViewModel.statusMessage.collectAsStateWithLifecycle()
+    val lastFile by thumbnailViewModel.lastExportedFile.collectAsStateWithLifecycle()
+
+    var aiBgPrompt by remember { mutableStateOf("Vibrant dramatic mountain sunrise sky, ultra crisp") }
+    var selectedClipIndex by remember { mutableStateOf(0) }
+    var frameTimestampMs by remember { mutableFloatStateOf(project.backgroundFrameTimeMs.toFloat()) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        uri?.let { thumbnailViewModel.setPhotoPickerBackground(it) }
+    }
+
+    val saveAsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(
+            if (lastFile?.extension == "jpg") "image/jpeg" else "image/png"
+        )
+    ) { destUri ->
+        destUri?.let { thumbnailViewModel.copyLastExportToUri(it) }
+    }
+
+    val selectedElement = project.elements.firstOrNull { it.id == selectedId }
+
+    Scaffold(
+        containerColor = StudioBackground,
+        topBar = {
+            TopAppBar(
+                title = { Text("Thumbnail Studio (1280×720)") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = StudioSurface)
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black)
+                        .border(1.dp, StudioViolet, RoundedCornerShape(14.dp))
+                        .pointerInput(selectedElement?.id) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                val el = selectedElement ?: return@detectDragGestures
+                                val dx = dragAmount.x / size.width.coerceAtLeast(1)
+                                val dy = dragAmount.y / size.height.coerceAtLeast(1)
+                                val nx = (el.normX + dx).coerceIn(0.05f, 0.95f)
+                                val ny = (el.normY + dy).coerceIn(0.05f, 0.95f)
+                                val updated = when (el) {
+                                    is ThumbnailElement.TextElement -> el.copy(normX = nx, normY = ny)
+                                    is ThumbnailElement.ShapeElement -> el.copy(normX = nx, normY = ny)
+                                    is ThumbnailElement.StickerElement -> el.copy(normX = nx, normY = ny)
+                                }
+                                thumbnailViewModel.updateElement(updated)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    previewBmp?.let { bmp ->
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "1280x720 Thumbnail Preview",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } ?: Text("Rendering 1280×720 preview...", color = StudioCyan)
+                }
+            }
+
+            if (isBusy) {
+                item { CircularProgressIndicator(color = StudioCyan) }
+            }
+            status?.let { msg ->
+                item { Text(msg, style = MaterialTheme.typography.bodySmall, color = StudioCyan) }
+            }
+
+            // Background Source: Photo Picker, Project Video Frame, or AI
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = StudioSurface)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Background Source", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                modifier = Modifier.weight(1f).testTag("thumbnail_pick_photo_button")
+                            ) {
+                                Icon(Icons.Default.AddPhotoAlternate, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Photo Picker")
+                            }
+                            OutlinedButton(
+                                onClick = thumbnailViewModel::saveThumbnailProject,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Save, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Save Design")
+                            }
+                        }
+
+                        if (projectClips.isNotEmpty()) {
+                            val activeClip = projectClips.getOrNull(selectedClipIndex) ?: projectClips.first()
+                            Text("Extract Video Frame (${frameTimestampMs.toLong()} ms)", style = MaterialTheme.typography.labelSmall)
+                            Slider(
+                                value = frameTimestampMs.coerceIn(0f, activeClip.sourceDurationMs.toFloat().coerceAtLeast(100f)),
+                                onValueChange = {
+                                    frameTimestampMs = it
+                                    thumbnailViewModel.setVideoFrameBackground(activeClip, it.toLong())
+                                },
+                                valueRange = 0f..activeClip.sourceDurationMs.toFloat().coerceAtLeast(100f)
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = aiBgPrompt,
+                                onValueChange = { aiBgPrompt = it },
+                                label = { Text("AI Background Prompt (Optional)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = { thumbnailViewModel.generateAiBackground(aiBgPrompt) },
+                                colors = ButtonDefaults.buttonColors(containerColor = StudioViolet)
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = "Generate AI background", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Color Grading
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = StudioSurface)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Filter & Color Grade", style = MaterialTheme.typography.titleSmall)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(FilterPreset.entries) { f ->
+                                FilterChip(
+                                    selected = project.backgroundFilter == f,
+                                    onClick = { thumbnailViewModel.setGrading(f, project.brightness, project.contrast, project.saturation) },
+                                    label = { Text(f.label) }
+                                )
+                            }
+                        }
+                        Text("Brightness / Contrast / Saturation", style = MaterialTheme.typography.labelSmall)
+                        Slider(value = project.brightness, onValueChange = { thumbnailViewModel.setGrading(project.backgroundFilter, it, project.contrast, project.saturation) }, valueRange = -0.6f..0.6f)
+                        Slider(value = project.contrast, onValueChange = { thumbnailViewModel.setGrading(project.backgroundFilter, project.brightness, it, project.saturation) }, valueRange = -0.5f..0.8f)
+                        Slider(value = project.saturation, onValueChange = { thumbnailViewModel.setGrading(project.backgroundFilter, project.brightness, project.contrast, it) }, valueRange = -0.8f..0.8f)
+                    }
+                }
+            }
+
+            // Add Elements & Layer Selector
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { thumbnailViewModel.addTextElement() }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.TextFields, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Text")
+                    }
+                    OutlinedButton(onClick = { thumbnailViewModel.addShapeElement() }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Category, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Shape")
+                    }
+                    OutlinedButton(onClick = { thumbnailViewModel.addStickerElement("🔥") }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.EmojiEmotions, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Sticker")
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(project.elements, key = { it.id }) { el ->
+                        val label = when (el) {
+                            is ThumbnailElement.TextElement -> "T: ${el.text.take(12)}"
+                            is ThumbnailElement.ShapeElement -> el.shapeType.label
+                            is ThumbnailElement.StickerElement -> el.emoji
+                        }
+                        FilterChip(
+                            selected = el.id == selectedId,
+                            onClick = { thumbnailViewModel.selectElement(el.id) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+
+            // Selected Element Properties (Drag on canvas OR edit here)
+            selectedElement?.let { el ->
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = StudioSurface)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Edit Selected Layer (Drag on canvas to move)", style = MaterialTheme.typography.titleSmall)
+                                IconButton(onClick = { thumbnailViewModel.deleteElement(el.id) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete element", tint = StudioError)
+                                }
+                            }
+                            when (el) {
+                                is ThumbnailElement.TextElement -> {
+                                    OutlinedTextField(
+                                        value = el.text,
+                                        onValueChange = { thumbnailViewModel.updateElement(el.copy(text = it)) },
+                                        label = { Text("Headline Text") },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(TextFontOption.entries) { f ->
+                                            FilterChip(selected = el.font == f, onClick = { thumbnailViewModel.updateElement(el.copy(font = f)) }, label = { Text(f.label) })
+                                        }
+                                    }
+                                    Text("Size ${el.fontSizePx.toInt()} px • Rot ${el.rotationDegrees.toInt()}°", style = MaterialTheme.typography.labelSmall)
+                                    Slider(value = el.fontSizePx, onValueChange = { thumbnailViewModel.updateElement(el.copy(fontSizePx = it)) }, valueRange = 36f..180f)
+                                    Slider(value = el.rotationDegrees, onValueChange = { thumbnailViewModel.updateElement(el.copy(rotationDegrees = it)) }, valueRange = -45f..45f)
+                                }
+                                is ThumbnailElement.ShapeElement -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        ThumbnailShapeType.entries.forEach { st ->
+                                            FilterChip(selected = el.shapeType == st, onClick = { thumbnailViewModel.updateElement(el.copy(shapeType = st)) }, label = { Text(st.label) })
+                                        }
+                                    }
+                                    Text("Width / Height / Rotation", style = MaterialTheme.typography.labelSmall)
+                                    Slider(value = el.widthFraction, onValueChange = { thumbnailViewModel.updateElement(el.copy(widthFraction = it)) }, valueRange = 0.1f..0.9f)
+                                    Slider(value = el.heightFraction, onValueChange = { thumbnailViewModel.updateElement(el.copy(heightFraction = it)) }, valueRange = 0.06f..0.7f)
+                                    Slider(value = el.rotationDegrees, onValueChange = { thumbnailViewModel.updateElement(el.copy(rotationDegrees = it)) }, valueRange = -45f..45f)
+                                }
+                                is ThumbnailElement.StickerElement -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf("🔥", "⚡", "🎬", "⭐", "🚀", "😱").forEach { emoji ->
+                                            FilterChip(selected = el.emoji == emoji, onClick = { thumbnailViewModel.updateElement(el.copy(emoji = emoji)) }, label = { Text(emoji) })
+                                        }
+                                    }
+                                    Slider(value = el.sizePx, onValueChange = { thumbnailViewModel.updateElement(el.copy(sizePx = it)) }, valueRange = 56f..280f)
+                                    Slider(value = el.rotationDegrees, onValueChange = { thumbnailViewModel.updateElement(el.copy(rotationDegrees = it)) }, valueRange = -45f..45f)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Export 1280x720 PNG or JPEG
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { thumbnailViewModel.exportThumbnail(ThumbnailExportFormat.PNG) },
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
+                        modifier = Modifier.weight(1f).testTag("export_thumbnail_png_button")
+                    ) { Text("Export 1280×720 PNG") }
+                    Button(
+                        onClick = { thumbnailViewModel.exportThumbnail(ThumbnailExportFormat.JPEG) },
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioCyan),
+                        modifier = Modifier.weight(1f).testTag("export_thumbnail_jpg_button")
+                    ) { Text("Export 1280×720 JPG", color = Color.Black) }
+                }
+                lastFile?.let { file ->
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { saveAsLauncher.launch(file.name) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.SaveAs, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Save As")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = if (file.extension == "jpg") "image/jpeg" else "image/png"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(share, "Share 1280×720 Thumbnail"))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share")
+                        }
+                    }
+                }
+            }
+
+            if (savedThumbnails.isNotEmpty()) {
+                item { Text("Saved Thumbnail Designs (${savedThumbnails.size})", style = MaterialTheme.typography.titleMedium) }
+                items(savedThumbnails, key = { it.id }) { saved ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().background(StudioSurface, RoundedCornerShape(10.dp)).padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(saved.title, modifier = Modifier.weight(1f))
+                        OutlinedButton(onClick = { thumbnailViewModel.loadSavedThumbnail(saved) }) { Text("Load") }
+                        IconButton(onClick = { thumbnailViewModel.deleteSavedThumbnail(saved.id) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete saved thumbnail", tint = StudioError)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

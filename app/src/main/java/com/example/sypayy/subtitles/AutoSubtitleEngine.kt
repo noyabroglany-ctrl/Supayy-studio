@@ -11,7 +11,11 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.example.sypayy.domain.SubtitleCue
+import com.example.sypayy.domain.SubtitleLanguageOption
+import com.example.sypayy.domain.SubtitlePositionPreset
 import com.example.sypayy.domain.SubtitleStylePreset
+import com.example.sypayy.domain.TextAnimationType
+import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.domain.TimelineState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,39 +25,46 @@ import java.util.Locale
 data class SpeechRecognitionStatus(
     val isServiceAvailable: Boolean,
     val isOnDeviceAvailable: Boolean,
-    val statusMessage: String
+    val statusMessage: String,
+    val selectedLanguage: SubtitleLanguageOption = SubtitleLanguageOption.ENGLISH
 )
 
 class AutoSubtitleEngine(private val context: Context) {
 
     private var speechRecognizer: SpeechRecognizer? = null
 
-    fun checkSpeechCapability(): SpeechRecognitionStatus {
+    fun checkSpeechCapability(language: SubtitleLanguageOption = SubtitleLanguageOption.ENGLISH): SpeechRecognitionStatus {
         val available = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
         val onDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
         } else {
             false
         }
+        val langNote = if (language == SubtitleLanguageOption.TURKMEN) {
+            " Note: Turkmen (tk-TM) depends on device speech recognizer pack availability; offline slot detection & manual SRT work always."
+        } else ""
         val msg = when {
-            onDevice -> "On-device SpeechRecognizer model is available (works offline) + live mic dictation."
-            available -> "System SpeechRecognizer is available (uses network voice recognition when online). Offline audio peak slot detection works anytime."
-            else -> "No Android SpeechRecognizer service is installed on this device. Use offline audio slot detector or .SRT import."
+            onDevice -> "On-device SpeechRecognizer ready (${language.label} / ${language.bcp47Tag}) + live mic dictation.$langNote"
+            available -> "System SpeechRecognizer ready for ${language.label} (online voice recognition or installed offline pack).$langNote"
+            else -> "No Android SpeechRecognizer service on this device. Use offline audio slot detector or .SRT import."
         }
         return SpeechRecognitionStatus(
             isServiceAvailable = available,
             isOnDeviceAvailable = onDevice,
-            statusMessage = msg
+            statusMessage = msg,
+            selectedLanguage = language
         )
     }
 
-    /**
-     * Inspects the timeline's audio track (main clip or audio clips) using MediaExtractor
-     * to detect voiced energy segments offline and place timed editable subtitle cues.
-     */
     suspend fun detectTimedSpeechSlotsOffline(
         timeline: TimelineState,
-        style: SubtitleStylePreset = SubtitleStylePreset.CLASSIC_DARK
+        style: SubtitleStylePreset = SubtitleStylePreset.CLASSIC_DARK,
+        language: SubtitleLanguageOption = SubtitleLanguageOption.ENGLISH,
+        position: SubtitlePositionPreset = SubtitlePositionPreset.BOTTOM,
+        wordHighlightEnabled: Boolean = false,
+        highlightColorHex: Long = 0xFF22D3EE,
+        font: TextFontOption = TextFontOption.INTER,
+        animation: TextAnimationType = TextAnimationType.NONE
     ): List<SubtitleCue> = withContext(Dispatchers.IO) {
         val mainClip = timeline.mainClips.firstOrNull { !it.isImage && !it.isFreezeFrame }
         val audioSource = timeline.audioClips.firstOrNull()
@@ -109,18 +120,24 @@ class AutoSubtitleEngine(private val context: Context) {
         var idx = 0
         var cueNum = 1
         while (idx < buckets) {
-            if (energies[idx] >= threshold || energies.all { it == 0f } && idx % 3 == 0) {
+            if (energies[idx] >= threshold || (energies.all { it == 0f } && idx % 3 == 0)) {
                 val startMs = (idx * slotMs).coerceAtMost(totalMs - 600L)
                 val endMs = (startMs + minOf(slotMs * 2L, 2800L)).coerceAtMost(totalMs)
                 if (endMs - startMs >= 500L) {
                     cues.add(
                         SubtitleCue(
-                            text = "[Speech segment #${cueNum++}]",
+                            text = "[${language.label} #${cueNum++}]",
                             startTimeMs = startMs,
                             endTimeMs = endMs,
+                            posY = position.posY,
                             fontSizeSp = style.fontSizeSp,
                             textColorHex = style.textColorHex,
-                            backgroundColorHex = style.backgroundColorHex
+                            backgroundColorHex = style.backgroundColorHex,
+                            wordHighlightEnabled = wordHighlightEnabled,
+                            highlightColorHex = highlightColorHex,
+                            font = font,
+                            animation = animation,
+                            languageTag = language.bcp47Tag
                         )
                     )
                 }
@@ -136,13 +153,20 @@ class AutoSubtitleEngine(private val context: Context) {
         startPlayheadMs: Long,
         style: SubtitleStylePreset,
         languageTag: String = Locale.getDefault().toLanguageTag(),
+        position: SubtitlePositionPreset = SubtitlePositionPreset.BOTTOM,
+        wordHighlightEnabled: Boolean = false,
+        highlightColorHex: Long = 0xFF22D3EE,
+        font: TextFontOption = TextFontOption.INTER,
+        animation: TextAnimationType = TextAnimationType.NONE,
         onPartialText: (String) -> Unit,
         onFinalCue: (SubtitleCue) -> Unit,
         onError: (String) -> Unit,
         onStateChanged: (Boolean) -> Unit
     ) {
         stopDictation()
-        val status = checkSpeechCapability()
+        val langOpt = SubtitleLanguageOption.entries.firstOrNull { it.bcp47Tag == languageTag }
+            ?: SubtitleLanguageOption.ENGLISH
+        val status = checkSpeechCapability(langOpt)
         if (!status.isServiceAvailable) {
             onError(status.statusMessage)
             onStateChanged(false)
@@ -179,7 +203,10 @@ class AutoSubtitleEngine(private val context: Context) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                         "Microphone permission required for dictation."
                     SpeechRecognizer.ERROR_NO_MATCH ->
-                        "No clear speech detected."
+                        "No clear speech detected for $languageTag."
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                        "$languageTag speech model is not installed on this device. Try English/Russian/Turkish or manual SRT."
                     else -> "Speech recognizer stopped (code $error)."
                 }
                 onError(msg)
@@ -196,9 +223,15 @@ class AutoSubtitleEngine(private val context: Context) {
                             text = text,
                             startTimeMs = startPlayheadMs,
                             endTimeMs = startPlayheadMs + elapsed,
+                            posY = position.posY,
                             fontSizeSp = style.fontSizeSp,
                             textColorHex = style.textColorHex,
-                            backgroundColorHex = style.backgroundColorHex
+                            backgroundColorHex = style.backgroundColorHex,
+                            wordHighlightEnabled = wordHighlightEnabled,
+                            highlightColorHex = highlightColorHex,
+                            font = font,
+                            animation = animation,
+                            languageTag = languageTag
                         )
                     )
                 }

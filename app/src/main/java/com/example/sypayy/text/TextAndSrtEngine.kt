@@ -66,6 +66,74 @@ object SrtParser {
     }
 }
 
+object SubtitleSplitter {
+    fun splitCue(cue: SubtitleCue, maxCharsPerCue: Int = 42, maxLinesWrap: Int = 24): List<SubtitleCue> {
+        val words = cue.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return listOf(cue)
+        if (cue.text.length <= maxCharsPerCue) {
+            return listOf(cue.copy(text = wrapLines(words, maxLinesWrap)))
+        }
+        val chunks = mutableListOf<List<String>>()
+        val current = mutableListOf<String>()
+        var currentLen = 0
+        for (w in words) {
+            val nextLen = if (current.isEmpty()) w.length else currentLen + 1 + w.length
+            if (nextLen > maxCharsPerCue && current.isNotEmpty()) {
+                chunks.add(current.toList())
+                current.clear()
+                current.add(w)
+                currentLen = w.length
+            } else {
+                current.add(w)
+                currentLen = nextLen
+            }
+        }
+        if (current.isNotEmpty()) chunks.add(current.toList())
+
+        val totalWords = words.size.toFloat()
+        val totalDur = (cue.endTimeMs - cue.startTimeMs).coerceAtLeast(400L)
+        var cursorMs = cue.startTimeMs
+
+        return chunks.mapIndexed { idx, chunkWords ->
+            val fraction = chunkWords.size / totalWords
+            val chunkDur = if (idx == chunks.lastIndex) {
+                (cue.endTimeMs - cursorMs).coerceAtLeast(350L)
+            } else {
+                (totalDur * fraction).toLong().coerceAtLeast(350L)
+            }
+            val start = cursorMs
+            val end = (start + chunkDur).coerceAtMost(maxOf(cue.endTimeMs, start + 350L))
+            cursorMs = end
+            cue.copy(
+                id = if (idx == 0) cue.id else java.util.UUID.randomUUID().toString(),
+                text = wrapLines(chunkWords, maxLinesWrap),
+                startTimeMs = start,
+                endTimeMs = end
+            )
+        }
+    }
+
+    fun splitAll(cues: List<SubtitleCue>, maxCharsPerCue: Int = 42): List<SubtitleCue> {
+        return cues.flatMap { splitCue(it, maxCharsPerCue) }.sortedBy { it.startTimeMs }
+    }
+
+    private fun wrapLines(words: List<String>, lineMax: Int): String {
+        val lines = mutableListOf<String>()
+        var line = StringBuilder()
+        for (w in words) {
+            if (line.isNotEmpty() && line.length + 1 + w.length > lineMax) {
+                lines.add(line.toString())
+                line = StringBuilder(w)
+            } else {
+                if (line.isNotEmpty()) line.append(' ')
+                line.append(w)
+            }
+        }
+        if (line.isNotEmpty()) lines.add(line.toString())
+        return lines.joinToString("\n")
+    }
+}
+
 data class TextAnimFrame(
     val alpha: Float,
     val scale: Float,
@@ -274,19 +342,67 @@ object OverlayBitmapRenderer {
     fun renderSubtitleToBitmap(
         context: Context,
         cue: SubtitleCue,
-        frameWidth: Int
+        frameWidth: Int,
+        playheadMs: Long = (cue.startTimeMs + cue.endTimeMs) / 2L
     ): Bitmap {
-        val item = TextOverlayItem(
-            text = cue.text,
-            font = TextFontOption.INTER,
-            fontSizeSp = cue.fontSizeSp,
-            textColorHex = cue.textColorHex,
-            backgroundColorHex = cue.backgroundColorHex,
-            outlineEnabled = true,
-            shadowEnabled = true,
-            animation = TextAnimationType.NONE
-        )
-        return renderTextToBitmap(context, item, frameWidth, frameWidth, 1000L)
+        if (!cue.wordHighlightEnabled) {
+            val item = TextOverlayItem(
+                text = cue.text,
+                timelineStartMs = cue.startTimeMs,
+                durationMs = (cue.endTimeMs - cue.startTimeMs).coerceAtLeast(250L),
+                font = cue.font,
+                fontSizeSp = cue.fontSizeSp,
+                textColorHex = cue.textColorHex,
+                backgroundColorHex = cue.backgroundColorHex,
+                outlineEnabled = true,
+                shadowEnabled = true,
+                animation = cue.animation
+            )
+            return renderTextToBitmap(context, item, frameWidth, frameWidth, playheadMs)
+        }
+
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = resolveTypeface(context, cue.font)
+            textSize = (cue.fontSizeSp * (frameWidth / 360f)).coerceAtLeast(18f)
+            color = cue.textColorHex.toInt()
+            setShadowLayer(6f, 2f, 2f, Color.argb(180, 0, 0, 0))
+        }
+        val spanned = android.text.SpannableString(cue.text)
+        val wordMatches = Regex("\\S+").findAll(cue.text).toList()
+        if (wordMatches.isNotEmpty()) {
+            val progress = ((playheadMs - cue.startTimeMs).toFloat() /
+                (cue.endTimeMs - cue.startTimeMs).coerceAtLeast(1L).toFloat()).coerceIn(0f, 0.999f)
+            val activeIdx = (progress * wordMatches.size).toInt().coerceIn(0, wordMatches.lastIndex)
+            val range = wordMatches[activeIdx].range
+            spanned.setSpan(
+                android.text.style.ForegroundColorSpan(cue.highlightColorHex.toInt()),
+                range.first,
+                range.last + 1,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        val maxW = (frameWidth * 0.86f).roundToInt().coerceAtLeast(140)
+        val layout = StaticLayout.Builder
+            .obtain(spanned, 0, spanned.length, textPaint, maxW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(0f, 1.15f)
+            .build()
+        val actualW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) }?.roundToInt()?.coerceAtLeast(60) ?: 140
+        val padX = 28
+        val padY = 18
+        val bmpW = (actualW + padX * 2).coerceAtLeast(80)
+        val bmpH = (layout.height + padY * 2).coerceAtLeast(48)
+        val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        if (Color.alpha(cue.backgroundColorHex.toInt()) > 0) {
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cue.backgroundColorHex.toInt() }
+            canvas.drawRoundRect(RectF(0f, 0f, bmpW.toFloat(), bmpH.toFloat()), 16f, 16f, bgPaint)
+        }
+        canvas.save()
+        canvas.translate((bmpW - maxW) / 2f, padY.toFloat())
+        layout.draw(canvas)
+        canvas.restore()
+        return bmp
     }
 
     fun loadStyledImageOverlay(
