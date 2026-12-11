@@ -85,4 +85,28 @@ class ThumbnailHistoryTest {
         assertTrue(brush.widthFraction > 0f)
     }
 
+
+    @Test
+    fun textTypographyDefaultsToCenteredReadableLayout() {
+        val text = com.example.sypayy.domain.ThumbnailElement.TextElement()
+        assertEquals(com.example.sypayy.domain.ThumbnailTextAlignment.CENTER, text.textAlignment)
+        assertEquals(0f, text.letterSpacing, 0f)
+        assertEquals(1f, text.lineSpacingMultiplier, 0f)
+        assertEquals(0f, text.lineSpacingExtraPx, 0f)
+    }
+
+    @Test
+    fun textTypographyKeepsAlignmentAndSpacingSettingsInProjectModel() {
+        val text = com.example.sypayy.domain.ThumbnailElement.TextElement(
+            textAlignment = com.example.sypayy.domain.ThumbnailTextAlignment.END,
+            letterSpacing = 0.08f,
+            lineSpacingMultiplier = 1.25f,
+            lineSpacingExtraPx = 6f
+        )
+        assertEquals(com.example.sypayy.domain.ThumbnailTextAlignment.END, text.textAlignment)
+        assertEquals(0.08f, text.letterSpacing, 0f)
+        assertEquals(1.25f, text.lineSpacingMultiplier, 0f)
+        assertEquals(6f, text.lineSpacingExtraPx, 0f)
+    }
+
 }
