@@ -358,7 +358,7 @@ fun ThumbnailDesignerScreen(
                                 modifier = Modifier.weight(1f)
                             ) { Text("Reset") }
                         }
-                        Text("Zoom \${(project.backgroundZoom * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                        Text("Zoom ${(project.backgroundZoom * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
                         Slider(
                             value = project.backgroundZoom.coerceIn(1f, 3f),
                             onValueChange = {
