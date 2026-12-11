@@ -65,6 +65,15 @@ class ThumbnailHistoryTest {
     }
 
     @Test
+    fun textBackgroundDefaultsToDisabledWithSafeStyleValues() {
+        val text = com.example.sypayy.domain.ThumbnailElement.TextElement()
+        assertFalse(text.backgroundEnabled)
+        assertEquals(0xCC111827L, text.backgroundColorHex)
+        assertEquals(24f, text.backgroundCornerRadiusPx, 0f)
+        assertEquals(16f, text.backgroundPaddingPx, 0f)
+    }
+
+    @Test
     fun brushStrokeDefaultsToAPaintStrokeAndKeepsEraserModeExplicit() {
         val brush = ThumbnailBrushStroke(points = listOf(ThumbnailBrushPoint(0.2f, 0.4f)))
         val eraser = ThumbnailBrushStroke(
