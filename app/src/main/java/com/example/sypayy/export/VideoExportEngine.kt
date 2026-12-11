@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
@@ -168,8 +169,13 @@ class VideoExportEngine(private val context: Context) {
                     clipDurationMs = audio.durationMs,
                     keyframeTracks = if (audio.isMuted) emptyList() else audio.keyframeTracks
                 )
+                val audioSpeed = audio.speed.coerceIn(0.5f, 2.0f)
                 val editedAudio = EditedMediaItem.Builder(item)
                     .setRemoveVideo(true)
+                    .setSpeed(object : SpeedProvider {
+                        override fun getSpeed(timeUs: Long): Float = audioSpeed
+                        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                    })
                     .setEffects(Effects(listOf(proc), emptyList()))
                     .build()
 
