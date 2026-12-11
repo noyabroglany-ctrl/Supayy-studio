@@ -212,6 +212,7 @@ sealed interface ThumbnailElement {
     val normY: Float
     val rotationDegrees: Float
     val opacity: Float
+    val visible: Boolean
 
     @Serializable
     data class TextElement(
@@ -226,7 +227,8 @@ sealed interface ThumbnailElement {
         val shadowEnabled: Boolean = true,
         val font: TextFontOption = TextFontOption.BEBAS_NEUE,
         override val rotationDegrees: Float = 0f,
-        override val opacity: Float = 1f
+        override val opacity: Float = 1f,
+        override val visible: Boolean = true
     ) : ThumbnailElement
 
     @Serializable
@@ -241,7 +243,8 @@ sealed interface ThumbnailElement {
         val borderColorHex: Long = 0xFFFFFFFF,
         val borderWidthPx: Float = 4f,
         override val rotationDegrees: Float = 0f,
-        override val opacity: Float = 0.92f
+        override val opacity: Float = 0.92f,
+        override val visible: Boolean = true
     ) : ThumbnailElement
 
     @Serializable
@@ -252,7 +255,8 @@ sealed interface ThumbnailElement {
         override val normY: Float = 0.22f,
         val sizePx: Float = 128f,
         override val rotationDegrees: Float = 0f,
-        override val opacity: Float = 1f
+        override val opacity: Float = 1f,
+        override val visible: Boolean = true
     ) : ThumbnailElement
 }
 
