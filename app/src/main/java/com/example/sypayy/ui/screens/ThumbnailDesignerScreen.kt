@@ -587,6 +587,33 @@ fun ThumbnailDesignerScreen(
                                         onClick = { thumbnailViewModel.updateElement(el.copy(shadowEnabled = !el.shadowEnabled)) },
                                         label = { Text(if (el.shadowEnabled) "Shadow: On" else "Shadow: Off") }
                                     )
+                                    FilterChip(
+                                        selected = el.backgroundEnabled,
+                                        onClick = { thumbnailViewModel.updateElement(el.copy(backgroundEnabled = !el.backgroundEnabled)) },
+                                        label = { Text(if (el.backgroundEnabled) "Text panel: On" else "Text panel: Off") }
+                                    )
+                                    Text("Text panel color", style = MaterialTheme.typography.labelSmall)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(editorPalette) { color ->
+                                            FilterChip(
+                                                selected = el.backgroundColorHex == color,
+                                                onClick = { thumbnailViewModel.updateElement(el.copy(backgroundColorHex = color)) },
+                                                label = { Text("●", color = Color(color)) }
+                                            )
+                                        }
+                                    }
+                                    Text("Panel padding ${el.backgroundPaddingPx.toInt()} px", style = MaterialTheme.typography.labelSmall)
+                                    Slider(
+                                        value = el.backgroundPaddingPx.coerceIn(0f, 64f),
+                                        onValueChange = { thumbnailViewModel.updateElement(el.copy(backgroundPaddingPx = it)) },
+                                        valueRange = 0f..64f
+                                    )
+                                    Text("Panel corner radius ${el.backgroundCornerRadiusPx.toInt()} px", style = MaterialTheme.typography.labelSmall)
+                                    Slider(
+                                        value = el.backgroundCornerRadiusPx.coerceIn(0f, 96f),
+                                        onValueChange = { thumbnailViewModel.updateElement(el.copy(backgroundCornerRadiusPx = it)) },
+                                        valueRange = 0f..96f
+                                    )
                                 }
                                 is ThumbnailElement.ShapeElement -> {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
