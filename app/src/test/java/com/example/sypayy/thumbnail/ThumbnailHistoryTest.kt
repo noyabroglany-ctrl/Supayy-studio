@@ -55,6 +55,15 @@ class ThumbnailHistoryTest {
     }
 
     @Test
+    fun thumbnailBackgroundTransformDefaultsToUnmodifiedImage() {
+        val project = com.example.sypayy.domain.ThumbnailProject()
+        assertEquals(0f, project.backgroundRotationDegrees, 0f)
+        assertEquals(1f, project.backgroundZoom, 0f)
+        assertEquals(0f, project.backgroundOffsetX, 0f)
+        assertEquals(0f, project.backgroundOffsetY, 0f)
+    }
+
+    @Test
     fun brushStrokeDefaultsToAPaintStrokeAndKeepsEraserModeExplicit() {
         val brush = ThumbnailBrushStroke(points = listOf(ThumbnailBrushPoint(0.2f, 0.4f)))
         val eraser = ThumbnailBrushStroke(
