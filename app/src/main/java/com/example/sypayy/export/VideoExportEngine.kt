@@ -134,8 +134,10 @@ class VideoExportEngine(private val context: Context) {
                 activeOverlays = activeOverlays,
                 motionTracks = timeline.motionTracks
             )
+            // The MediaItem clipping configuration (or imageDurationMs above) is the
+            // authoritative source duration. Overriding it here with sourceDurationMs
+            // breaks trimmed clips and can bypass image clip timing.
             EditedMediaItem.Builder(mediaBuilder.build())
-                .setDurationUs(clip.sourceDurationMs * 1000L)
                 .setFrameRate(config.frameRate)
                 .setRemoveAudio(clip.isMuted || clip.isImage || clip.isFreezeFrame)
                 .setEffects(itemEffects)
@@ -163,8 +165,8 @@ class VideoExportEngine(private val context: Context) {
                     clipDurationMs = audio.durationMs,
                     keyframeTracks = if (audio.isMuted) emptyList() else audio.keyframeTracks
                 )
+                // Keep the MediaItem clipping range authoritative for audio duration.
                 EditedMediaItem.Builder(item)
-                    .setDurationUs(audio.sourceDurationMs * 1000L)
                     .setRemoveVideo(true)
                     .setEffects(Effects(listOf(proc), emptyList()))
                     .build()
