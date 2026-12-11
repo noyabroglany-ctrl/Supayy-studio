@@ -27,6 +27,7 @@ import com.example.sypayy.domain.ThumbnailBrushStroke
 import com.example.sypayy.domain.ThumbnailMaskStroke
 import com.example.sypayy.domain.ThumbnailProject
 import com.example.sypayy.domain.ThumbnailShapeType
+import com.example.sypayy.domain.ThumbnailTextAlignment
 import com.example.sypayy.text.OverlayBitmapRenderer
 import com.example.sypayy.utils.StorageUtils
 import kotlinx.coroutines.Dispatchers
@@ -403,10 +404,7 @@ class ThumbnailEngine(private val context: Context) {
             alpha = alphaVal
             if (el.shadowEnabled) setShadowLayer(12f, 5f, 5f, Color.argb(200, 0, 0, 0))
         }
-        val layout = StaticLayout.Builder
-            .obtain(text, 0, text.length, fillPaint, maxW)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .build()
+        val layout = buildTextLayout(text, fillPaint, maxW, el)
 
         canvas.save()
         canvas.translate(cx, cy)
@@ -443,13 +441,31 @@ class ThumbnailEngine(private val context: Context) {
                 color = el.outlineColorHex.toInt()
                 clearShadowLayer()
             }
-            StaticLayout.Builder
-                .obtain(text, 0, text.length, strokePaint, maxW)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .build()
-                .draw(canvas)
+            buildTextLayout(text, strokePaint, maxW, el).draw(canvas)
         }
         layout.draw(canvas)
         canvas.restore()
+    }
+
+    private fun buildTextLayout(
+        text: String,
+        paint: TextPaint,
+        maxWidth: Int,
+        element: ThumbnailElement.TextElement
+    ): StaticLayout {
+        paint.letterSpacing = element.letterSpacing.coerceIn(-0.1f, 0.3f)
+        val alignment = when (element.textAlignment) {
+            ThumbnailTextAlignment.START -> Layout.Alignment.ALIGN_NORMAL
+            ThumbnailTextAlignment.CENTER -> Layout.Alignment.ALIGN_CENTER
+            ThumbnailTextAlignment.END -> Layout.Alignment.ALIGN_OPPOSITE
+        }
+        return StaticLayout.Builder
+            .obtain(text, 0, text.length, paint, maxWidth)
+            .setAlignment(alignment)
+            .setLineSpacing(
+                element.lineSpacingExtraPx.coerceIn(-20f, 80f),
+                element.lineSpacingMultiplier.coerceIn(0.5f, 2.5f)
+            )
+            .build()
     }
 }
