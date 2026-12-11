@@ -82,6 +82,7 @@ import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.domain.ThumbnailElement
 import com.example.sypayy.domain.ThumbnailBrushPoint
 import com.example.sypayy.domain.ThumbnailShapeType
+import com.example.sypayy.domain.ThumbnailTextAlignment
 import com.example.sypayy.thumbnail.ThumbnailExportFormat
 import com.example.sypayy.ui.viewmodel.ThumbnailViewModel
 import com.example.ui.theme.StudioBackground
@@ -553,6 +554,34 @@ fun ThumbnailDesignerScreen(
                                             FilterChip(selected = el.font == f, onClick = { thumbnailViewModel.updateElement(el.copy(font = f)) }, label = { Text(f.label) })
                                         }
                                     }
+                                    Text("Text alignment", style = MaterialTheme.typography.labelSmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        ThumbnailTextAlignment.entries.forEach { alignment ->
+                                            FilterChip(
+                                                selected = el.textAlignment == alignment,
+                                                onClick = { thumbnailViewModel.updateElement(el.copy(textAlignment = alignment)) },
+                                                label = { Text(alignment.label) }
+                                            )
+                                        }
+                                    }
+                                    Text("Letter spacing ${"%.2f".format(el.letterSpacing)} em", style = MaterialTheme.typography.labelSmall)
+                                    Slider(
+                                        value = el.letterSpacing.coerceIn(-0.1f, 0.3f),
+                                        onValueChange = { thumbnailViewModel.updateElement(el.copy(letterSpacing = it)) },
+                                        valueRange = -0.1f..0.3f
+                                    )
+                                    Text("Line spacing ${"%.2f".format(el.lineSpacingMultiplier)}×", style = MaterialTheme.typography.labelSmall)
+                                    Slider(
+                                        value = el.lineSpacingMultiplier.coerceIn(0.5f, 2.5f),
+                                        onValueChange = { thumbnailViewModel.updateElement(el.copy(lineSpacingMultiplier = it)) },
+                                        valueRange = 0.5f..2.5f
+                                    )
+                                    Text("Extra line spacing ${el.lineSpacingExtraPx.toInt()} px", style = MaterialTheme.typography.labelSmall)
+                                    Slider(
+                                        value = el.lineSpacingExtraPx.coerceIn(-20f, 80f),
+                                        onValueChange = { thumbnailViewModel.updateElement(el.copy(lineSpacingExtraPx = it)) },
+                                        valueRange = -20f..80f
+                                    )
                                     Text("Size ${el.fontSizePx.toInt()} px • Rot ${el.rotationDegrees.toInt()}°", style = MaterialTheme.typography.labelSmall)
                                     Slider(value = el.fontSizePx, onValueChange = { thumbnailViewModel.updateElement(el.copy(fontSizePx = it)) }, valueRange = 36f..180f)
                                     Slider(value = el.rotationDegrees, onValueChange = { thumbnailViewModel.updateElement(el.copy(rotationDegrees = it)) }, valueRange = -45f..45f)
