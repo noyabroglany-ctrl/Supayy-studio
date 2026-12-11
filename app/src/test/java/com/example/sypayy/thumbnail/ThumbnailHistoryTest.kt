@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import com.example.sypayy.domain.ThumbnailBrushPoint
 import com.example.sypayy.domain.ThumbnailBrushStroke
+import com.example.sypayy.domain.ThumbnailMaskStroke
 import org.junit.Test
 
 class ThumbnailHistoryTest {
