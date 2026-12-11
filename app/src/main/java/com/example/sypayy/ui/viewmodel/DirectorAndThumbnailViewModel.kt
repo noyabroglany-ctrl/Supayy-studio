@@ -21,6 +21,8 @@ import com.example.sypayy.domain.SubtitleLanguageOption
 import com.example.sypayy.domain.TargetPlatform
 import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.domain.ThumbnailElement
+import com.example.sypayy.domain.ThumbnailBrushPoint
+import com.example.sypayy.domain.ThumbnailBrushStroke
 import com.example.sypayy.domain.ThumbnailProject
 import com.example.sypayy.domain.ThumbnailShapeType
 import com.example.sypayy.domain.TimelineState
@@ -673,6 +675,22 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
                 elements = _thumbnailProject.value.elements.map { if (it.id == updated.id) updated else it }
             )
         )
+    }
+
+    fun addBrushStroke(points: List<ThumbnailBrushPoint>, colorHex: Long, widthFraction: Float, isEraser: Boolean) {
+        if (points.isEmpty()) return
+        val stroke = ThumbnailBrushStroke(
+            points = points.map { it.clamped() },
+            colorHex = colorHex,
+            widthFraction = widthFraction.coerceIn(0.002f, 0.12f),
+            isEraser = isEraser
+        )
+        updateProject(_thumbnailProject.value.copy(brushStrokes = _thumbnailProject.value.brushStrokes + stroke))
+    }
+
+    fun clearBrushStrokes() {
+        if (_thumbnailProject.value.brushStrokes.isEmpty()) return
+        updateProject(_thumbnailProject.value.copy(brushStrokes = emptyList()))
     }
 
     fun setElementVisibility(id: String, visible: Boolean) {
