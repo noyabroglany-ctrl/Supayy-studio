@@ -142,4 +142,23 @@ class ThumbnailHistoryTest {
         )
     }
 
+
+    @Test
+    fun canvasHitTestingAccountsForLayerRotation() {
+        val shape = com.example.sypayy.domain.ThumbnailElement.ShapeElement(
+            id = "rotated",
+            normX = 0.5f,
+            normY = 0.5f,
+            widthFraction = 0.4f,
+            heightFraction = 0.1f,
+            rotationDegrees = 90f
+        )
+        assertEquals(
+            "rotated",
+            ThumbnailElementHitTest.findTopmostElementAt(
+                listOf(shape), 0.5f, 0.6f, 1280, 720
+            )
+        )
+    }
+
 }
