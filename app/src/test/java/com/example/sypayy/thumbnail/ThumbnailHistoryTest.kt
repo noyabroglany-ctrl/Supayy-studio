@@ -109,4 +109,37 @@ class ThumbnailHistoryTest {
         assertEquals(6f, text.lineSpacingExtraPx, 0f)
     }
 
+
+    @Test
+    fun canvasHitTestingSelectsTopmostVisibleElement() {
+        val lower = com.example.sypayy.domain.ThumbnailElement.ShapeElement(
+            id = "lower", normX = 0.5f, normY = 0.5f,
+            widthFraction = 0.4f, heightFraction = 0.3f
+        )
+        val top = com.example.sypayy.domain.ThumbnailElement.StickerElement(
+            id = "top", normX = 0.5f, normY = 0.5f, sizePx = 120f
+        )
+        val hidden = top.copy(id = "hidden", visible = false)
+        assertEquals(
+            "top",
+            ThumbnailElementHitTest.findTopmostElementAt(
+                listOf(lower, top, hidden), 0.5f, 0.5f, 1280, 720
+            )
+        )
+    }
+
+    @Test
+    fun canvasHitTestingReturnsNullOutsideElementBounds() {
+        val shape = com.example.sypayy.domain.ThumbnailElement.ShapeElement(
+            id = "shape", normX = 0.5f, normY = 0.5f,
+            widthFraction = 0.2f, heightFraction = 0.2f
+        )
+        assertEquals(
+            null,
+            ThumbnailElementHitTest.findTopmostElementAt(
+                listOf(shape), 0.95f, 0.95f, 1280, 720
+            )
+        )
+    }
+
 }
