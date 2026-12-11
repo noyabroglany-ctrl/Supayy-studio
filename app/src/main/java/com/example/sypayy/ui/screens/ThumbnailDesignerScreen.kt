@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -304,6 +305,22 @@ fun ThumbnailDesignerScreen(
                                         is ThumbnailElement.StickerElement -> el.copy(normX = nx, normY = ny)
                                     }
                                     thumbnailViewModel.updateElement(updated)
+                                }
+                            }
+                        }
+                        .pointerInput(project.elements, brushMode, maskMode) {
+                            detectTapGestures { offset ->
+                                if (!brushMode && !maskMode) {
+                                    val canvasWidth = size.width.coerceAtLeast(1)
+                                    val canvasHeight = size.height.coerceAtLeast(1)
+                                    val hitId = com.example.sypayy.thumbnail.ThumbnailElementHitTest.findTopmostElementAt(
+                                        elements = project.elements,
+                                        xFraction = offset.x / canvasWidth,
+                                        yFraction = offset.y / canvasHeight,
+                                        canvasWidth = canvasWidth,
+                                        canvasHeight = canvasHeight
+                                    )
+                                    thumbnailViewModel.selectElement(hitId)
                                 }
                             }
                         },
