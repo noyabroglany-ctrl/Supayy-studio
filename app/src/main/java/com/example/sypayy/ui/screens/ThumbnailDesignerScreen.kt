@@ -545,6 +545,23 @@ fun ThumbnailDesignerScreen(
                                     Icon(Icons.Default.Delete, contentDescription = "Delete element", tint = StudioError)
                                 }
                             }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { thumbnailViewModel.duplicateElement(el.id) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) { Text("Duplicate") }
+                                OutlinedButton(
+                                    onClick = { thumbnailViewModel.alignElementToCenter(el.id, true) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) { Text("Center X") }
+                                OutlinedButton(
+                                    onClick = { thumbnailViewModel.alignElementToCenter(el.id, false) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) { Text("Center Y") }
+                            }
                             Text("Opacity ${(el.opacity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
                             Slider(
                                 value = el.opacity.coerceIn(0f, 1f),
