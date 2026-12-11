@@ -69,7 +69,8 @@ android {
       isIncludeAndroidResources = true
       all { test ->
         test.maxHeapSize = "1536m"
-        val cachedSdkDir = file("/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
+        test.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        val cachedSdkDir = file("${System.getProperty("user.home")}/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
         if (cachedSdkDir.exists()) {
           test.systemProperty("robolectric.offline", "true")
           test.systemProperty("robolectric.dependency.dir", cachedSdkDir.absolutePath)
