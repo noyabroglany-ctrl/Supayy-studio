@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.SaveAs
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -293,18 +295,29 @@ fun ThumbnailDesignerScreen(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(project.elements, key = { it.id }) { el ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Layers • top item renders above lower items", style = MaterialTheme.typography.labelSmall)
+                    project.elements.forEachIndexed { index, el ->
                         val label = when (el) {
-                            is ThumbnailElement.TextElement -> "T: ${el.text.take(12)}"
+                            is ThumbnailElement.TextElement -> "Text: ${el.text.take(16)}"
                             is ThumbnailElement.ShapeElement -> el.shapeType.label
-                            is ThumbnailElement.StickerElement -> el.emoji
+                            is ThumbnailElement.StickerElement -> "Sticker ${el.emoji}"
                         }
-                        FilterChip(
-                            selected = el.id == selectedId,
-                            onClick = { thumbnailViewModel.selectElement(el.id) },
-                            label = { Text(label) }
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().background(
+                                if (el.id == selectedId) StudioBorder else StudioSurface,
+                                RoundedCornerShape(8.dp)
+                            ).padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(selected = el.id == selectedId, onClick = { thumbnailViewModel.selectElement(el.id) }, label = { Text(label, maxLines = 1) }, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { thumbnailViewModel.setElementVisibility(el.id, !el.visible) }) {
+                                Icon(if (el.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff, contentDescription = if (el.visible) "Hide layer" else "Show layer")
+                            }
+                            OutlinedButton(onClick = { thumbnailViewModel.moveElement(el.id, 1) }, enabled = index < project.elements.lastIndex, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("↓") }
+                            OutlinedButton(onClick = { thumbnailViewModel.moveElement(el.id, -1) }, enabled = index > 0, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("↑") }
+                        }
                     }
                 }
             }
@@ -320,6 +333,19 @@ fun ThumbnailDesignerScreen(
                                     Icon(Icons.Default.Delete, contentDescription = "Delete element", tint = StudioError)
                                 }
                             }
+                            Text("Opacity ${(el.opacity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                            Slider(
+                                value = el.opacity.coerceIn(0f, 1f),
+                                onValueChange = { value ->
+                                    val updated = when (el) {
+                                        is ThumbnailElement.TextElement -> el.copy(opacity = value)
+                                        is ThumbnailElement.ShapeElement -> el.copy(opacity = value)
+                                        is ThumbnailElement.StickerElement -> el.copy(opacity = value)
+                                    }
+                                    thumbnailViewModel.updateElement(updated)
+                                },
+                                valueRange = 0f..1f
+                            )
                             when (el) {
                                 is ThumbnailElement.TextElement -> {
                                     OutlinedTextField(
