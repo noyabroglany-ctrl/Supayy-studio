@@ -297,7 +297,8 @@ fun ThumbnailDesignerScreen(
                 Spacer(Modifier.height(6.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Layers • top item renders above lower items", style = MaterialTheme.typography.labelSmall)
-                    project.elements.forEachIndexed { index, el ->
+                    project.elements.asReversed().forEachIndexed { displayIndex, el ->
+                        val actualIndex = project.elements.lastIndex - displayIndex
                         val label = when (el) {
                             is ThumbnailElement.TextElement -> "Text: ${el.text.take(16)}"
                             is ThumbnailElement.ShapeElement -> el.shapeType.label
@@ -315,8 +316,8 @@ fun ThumbnailDesignerScreen(
                             IconButton(onClick = { thumbnailViewModel.setElementVisibility(el.id, !el.visible) }) {
                                 Icon(if (el.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff, contentDescription = if (el.visible) "Hide layer" else "Show layer")
                             }
-                            OutlinedButton(onClick = { thumbnailViewModel.moveElement(el.id, 1) }, enabled = index < project.elements.lastIndex, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("↓") }
-                            OutlinedButton(onClick = { thumbnailViewModel.moveElement(el.id, -1) }, enabled = index > 0, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("↑") }
+                            OutlinedButton(onClick = { thumbnailViewModel.moveElement(el.id, -1) }, enabled = actualIndex > 0, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("↓") }
+                            OutlinedButton(onClick = { thumbnailViewModel.moveElement(el.id, 1) }, enabled = actualIndex < project.elements.lastIndex, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("↑") }
                         }
                     }
                 }
