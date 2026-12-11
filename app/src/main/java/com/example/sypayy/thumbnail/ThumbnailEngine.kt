@@ -99,8 +99,16 @@ class ThumbnailEngine(private val context: Context) {
                 THUMBNAIL_WIDTH / 2f + project.backgroundOffsetX.coerceIn(-1f, 1f) * THUMBNAIL_WIDTH,
                 THUMBNAIL_HEIGHT / 2f + project.backgroundOffsetY.coerceIn(-1f, 1f) * THUMBNAIL_HEIGHT
             )
-            canvas.rotate(project.backgroundRotationDegrees % 360f)
-            val zoom = project.backgroundZoom.coerceIn(1f, 3f)
+            val rotation = ((project.backgroundRotationDegrees % 360f) + 360f) % 360f
+            canvas.rotate(rotation)
+            val isQuarterTurn = kotlin.math.abs(rotation - 90f) < 0.1f ||
+                kotlin.math.abs(rotation - 270f) < 0.1f
+            val rotationFill = if (isQuarterTurn) {
+                THUMBNAIL_WIDTH.toFloat() / THUMBNAIL_HEIGHT
+            } else {
+                1f
+            }
+            val zoom = project.backgroundZoom.coerceIn(1f, 3f) * rotationFill
             canvas.scale(zoom, zoom)
             canvas.translate(-THUMBNAIL_WIDTH / 2f, -THUMBNAIL_HEIGHT / 2f)
             canvas.drawBitmap(bgBitmap, srcRect, Rect(0, 0, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT), bgPaint)
