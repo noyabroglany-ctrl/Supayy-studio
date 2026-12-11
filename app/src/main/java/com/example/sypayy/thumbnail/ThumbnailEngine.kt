@@ -119,6 +119,7 @@ class ThumbnailEngine(private val context: Context) {
 
         // 2. Render Elements in Layer Order
         for (el in project.elements) {
+            if (!el.visible) continue
             when (el) {
                 is ThumbnailElement.ShapeElement -> drawShape(canvas, el)
                 is ThumbnailElement.StickerElement -> drawSticker(canvas, el)
