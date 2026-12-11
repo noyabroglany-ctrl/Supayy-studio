@@ -261,6 +261,26 @@ sealed interface ThumbnailElement {
 }
 
 @Serializable
+data class ThumbnailBrushPoint(
+    val x: Float,
+    val y: Float
+) {
+    fun clamped(): ThumbnailBrushPoint = copy(
+        x = x.coerceIn(0f, 1f),
+        y = y.coerceIn(0f, 1f)
+    )
+}
+
+@Serializable
+data class ThumbnailBrushStroke(
+    val id: String = UUID.randomUUID().toString(),
+    val points: List<ThumbnailBrushPoint>,
+    val colorHex: Long = 0xFFFF3B30,
+    val widthFraction: Float = 0.012f,
+    val isEraser: Boolean = false
+)
+
+@Serializable
 data class ThumbnailProject(
     val id: String = UUID.randomUUID().toString(),
     val projectId: String? = null,
@@ -276,6 +296,7 @@ data class ThumbnailProject(
         ThumbnailElement.ShapeElement(),
         ThumbnailElement.TextElement()
     ),
+    val brushStrokes: List<ThumbnailBrushStroke> = emptyList(),
     val exportedImagePath: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
