@@ -24,6 +24,7 @@ import android.text.TextPaint
 import com.example.sypayy.domain.FilterPreset
 import com.example.sypayy.domain.ThumbnailElement
 import com.example.sypayy.domain.ThumbnailBrushStroke
+import com.example.sypayy.domain.ThumbnailMaskStroke
 import com.example.sypayy.domain.ThumbnailProject
 import com.example.sypayy.domain.ThumbnailShapeType
 import com.example.sypayy.text.OverlayBitmapRenderer
@@ -77,11 +78,19 @@ class ThumbnailEngine(private val context: Context) {
         val output = Bitmap.createBitmap(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
 
-        // 1. Draw Background (image/video frame or studio backdrop)
-        val bgBitmap = loadBackgroundBitmap(project)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        // 1. Draw the studio backdrop first. Masked photo pixels reveal this layer.
+        val backdropPaint = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(),
+                intArrayOf(Color.parseColor("#18122B"), Color.parseColor("#2E1A47"), Color.parseColor("#0F2027")),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
             colorFilter = ColorMatrixColorFilter(buildColorMatrix(project))
         }
+        canvas.drawRect(0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(), backdropPaint)
+
+        val bgBitmap = loadBackgroundBitmap(project)
         if (bgBitmap != null) {
             val srcAspect = bgBitmap.width.toFloat() / bgBitmap.height.coerceAtLeast(1)
             val dstAspect = THUMBNAIL_WIDTH.toFloat() / THUMBNAIL_HEIGHT
@@ -93,6 +102,12 @@ class ThumbnailEngine(private val context: Context) {
                 val cropH = (bgBitmap.width / dstAspect).toInt()
                 val top = ((bgBitmap.height - cropH) / 2).coerceAtLeast(0)
                 Rect(0, top, bgBitmap.width, top + cropH)
+            }
+            val backgroundLayerSave = canvas.saveLayer(
+                0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(), null
+            )
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(buildColorMatrix(project))
             }
             canvas.save()
             canvas.translate(
@@ -113,18 +128,13 @@ class ThumbnailEngine(private val context: Context) {
             canvas.translate(-THUMBNAIL_WIDTH / 2f, -THUMBNAIL_HEIGHT / 2f)
             canvas.drawBitmap(bgBitmap, srcRect, Rect(0, 0, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT), bgPaint)
             canvas.restore()
-            if (!bgBitmap.isRecycled) bgBitmap.recycle()
-        } else {
-            val backdropPaint = Paint().apply {
-                shader = LinearGradient(
-                    0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(),
-                    intArrayOf(Color.parseColor("#18122B"), Color.parseColor("#2E1A47"), Color.parseColor("#0F2027")),
-                    floatArrayOf(0f, 0.55f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                colorFilter = ColorMatrixColorFilter(buildColorMatrix(project))
+
+            // Clear only the photo layer; the studio backdrop remains underneath.
+            project.backgroundMaskStrokes.forEach { stroke ->
+                drawBackgroundMaskStroke(canvas, stroke)
             }
-            canvas.drawRect(0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(), backdropPaint)
+            canvas.restoreToCount(backgroundLayerSave)
+            if (!bgBitmap.isRecycled) bgBitmap.recycle()
         }
 
         // Subtle dark vignette for text contrast
@@ -276,6 +286,36 @@ class ThumbnailEngine(private val context: Context) {
             }
             canvas.drawPath(path, paint)
         }
+    }
+
+    private fun drawBackgroundMaskStroke(canvas: Canvas, stroke: ThumbnailMaskStroke) {
+        val normalized = stroke.normalized()
+        if (normalized.points.isEmpty()) return
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            color = Color.TRANSPARENT
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = (normalized.widthFraction * THUMBNAIL_WIDTH).coerceAtLeast(2f)
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        }
+        val first = normalized.points.first()
+        val x = first.x * THUMBNAIL_WIDTH
+        val y = first.y * THUMBNAIL_HEIGHT
+        if (normalized.points.size == 1) {
+            canvas.drawCircle(
+                x, y, paint.strokeWidth / 2f,
+                Paint(paint).apply { style = Paint.Style.FILL }
+            )
+            return
+        }
+        val path = Path().apply {
+            moveTo(x, y)
+            normalized.points.drop(1).forEach { point ->
+                lineTo(point.x * THUMBNAIL_WIDTH, point.y * THUMBNAIL_HEIGHT)
+            }
+        }
+        canvas.drawPath(path, paint)
     }
 
     private fun drawShape(canvas: Canvas, el: ThumbnailElement.ShapeElement) {
