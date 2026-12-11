@@ -641,6 +641,27 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
         )
     }
 
+    fun setElementVisibility(id: String, visible: Boolean) {
+        val next = _thumbnailProject.value.elements.map { element ->
+            if (element.id != id) element else when (element) {
+                is ThumbnailElement.TextElement -> element.copy(visible = visible)
+                is ThumbnailElement.ShapeElement -> element.copy(visible = visible)
+                is ThumbnailElement.StickerElement -> element.copy(visible = visible)
+            }
+        }
+        updateProject(_thumbnailProject.value.copy(elements = next))
+    }
+
+    fun moveElement(id: String, offset: Int) {
+        val current = _thumbnailProject.value.elements
+        val from = current.indexOfFirst { it.id == id }
+        if (from < 0) return
+        val to = (from + offset).coerceIn(0, current.lastIndex)
+        if (from == to) return
+        val reordered = current.toMutableList().apply { add(to, removeAt(from)) }
+        updateProject(_thumbnailProject.value.copy(elements = reordered))
+    }
+
     fun deleteElement(id: String) {
         updateProject(
             _thumbnailProject.value.copy(
