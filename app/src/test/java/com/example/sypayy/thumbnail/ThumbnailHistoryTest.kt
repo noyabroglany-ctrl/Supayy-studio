@@ -3,6 +3,8 @@ package com.example.sypayy.thumbnail
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import com.example.sypayy.domain.ThumbnailBrushPoint
+import com.example.sypayy.domain.ThumbnailBrushStroke
 import org.junit.Test
 
 class ThumbnailHistoryTest {
@@ -45,4 +47,23 @@ class ThumbnailHistoryTest {
         assertEquals(1, history.undo())
         assertFalse(history.canUndo)
     }
+    @Test
+    fun brushPointsAreClampedToTheCanvasBounds() {
+        val point = ThumbnailBrushPoint(x = -0.4f, y = 1.7f).clamped()
+        assertEquals(0f, point.x)
+        assertEquals(1f, point.y)
+    }
+
+    @Test
+    fun brushStrokeDefaultsToAPaintStrokeAndKeepsEraserModeExplicit() {
+        val brush = ThumbnailBrushStroke(points = listOf(ThumbnailBrushPoint(0.2f, 0.4f)))
+        val eraser = ThumbnailBrushStroke(
+            points = listOf(ThumbnailBrushPoint(0.2f, 0.4f)),
+            isEraser = true
+        )
+        assertFalse(brush.isEraser)
+        assertTrue(eraser.isEraser)
+        assertTrue(brush.widthFraction > 0f)
+    }
+
 }
