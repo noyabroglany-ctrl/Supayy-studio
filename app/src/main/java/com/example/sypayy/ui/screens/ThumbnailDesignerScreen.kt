@@ -123,7 +123,7 @@ fun ThumbnailDesignerScreen(
     var brushWidth by remember { mutableFloatStateOf(0.012f) }
     var brushColor by remember { mutableStateOf(0xFFFF3B30L) }
     val editorPalette = listOf(
-        0xFFFFFFFFL, 0xFF111111L, 0xFFFF3B30L, 0xFFFF9500L,
+        0xFFFFFFFFL, 0xFF111111L, 0xCC111827L, 0xFFFF3B30L, 0xFFFF9500L,
         0xFFFFD60AL, 0xFF30D158L, 0xFF0A84FFL, 0xFF5E5CE6L,
         0xFFBF5AF2L, 0xFFFF2D55L
     )
