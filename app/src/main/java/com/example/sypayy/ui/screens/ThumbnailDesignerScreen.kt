@@ -122,6 +122,11 @@ fun ThumbnailDesignerScreen(
     var maskMode by remember { mutableStateOf(false) }
     var brushWidth by remember { mutableFloatStateOf(0.012f) }
     var brushColor by remember { mutableStateOf(0xFFFF3B30L) }
+    val editorPalette = listOf(
+        0xFFFFFFFFL, 0xFF111111L, 0xFFFF3B30L, 0xFFFF9500L,
+        0xFFFFD60AL, 0xFF30D158L, 0xFF0A84FFL, 0xFF5E5CE6L,
+        0xFFBF5AF2L, 0xFFFF2D55L
+    )
     val pendingBrushPoints = remember { mutableStateListOf<Offset>() }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -551,6 +556,37 @@ fun ThumbnailDesignerScreen(
                                     Text("Size ${el.fontSizePx.toInt()} px • Rot ${el.rotationDegrees.toInt()}°", style = MaterialTheme.typography.labelSmall)
                                     Slider(value = el.fontSizePx, onValueChange = { thumbnailViewModel.updateElement(el.copy(fontSizePx = it)) }, valueRange = 36f..180f)
                                     Slider(value = el.rotationDegrees, onValueChange = { thumbnailViewModel.updateElement(el.copy(rotationDegrees = it)) }, valueRange = -45f..45f)
+                                    Text("Text color", style = MaterialTheme.typography.labelSmall)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(editorPalette) { color ->
+                                            FilterChip(
+                                                selected = el.colorHex == color,
+                                                onClick = { thumbnailViewModel.updateElement(el.copy(colorHex = color)) },
+                                                label = { Text("●", color = Color(color)) }
+                                            )
+                                        }
+                                    }
+                                    Text("Outline color", style = MaterialTheme.typography.labelSmall)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(editorPalette) { color ->
+                                            FilterChip(
+                                                selected = el.outlineColorHex == color,
+                                                onClick = { thumbnailViewModel.updateElement(el.copy(outlineColorHex = color)) },
+                                                label = { Text("●", color = Color(color)) }
+                                            )
+                                        }
+                                    }
+                                    Text("Outline width ${el.outlineWidthPx.toInt()} px", style = MaterialTheme.typography.labelSmall)
+                                    Slider(
+                                        value = el.outlineWidthPx.coerceIn(0f, 24f),
+                                        onValueChange = { thumbnailViewModel.updateElement(el.copy(outlineWidthPx = it)) },
+                                        valueRange = 0f..24f
+                                    )
+                                    FilterChip(
+                                        selected = el.shadowEnabled,
+                                        onClick = { thumbnailViewModel.updateElement(el.copy(shadowEnabled = !el.shadowEnabled)) },
+                                        label = { Text(if (el.shadowEnabled) "Shadow: On" else "Shadow: Off") }
+                                    )
                                 }
                                 is ThumbnailElement.ShapeElement -> {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -562,6 +598,32 @@ fun ThumbnailDesignerScreen(
                                     Slider(value = el.widthFraction, onValueChange = { thumbnailViewModel.updateElement(el.copy(widthFraction = it)) }, valueRange = 0.1f..0.9f)
                                     Slider(value = el.heightFraction, onValueChange = { thumbnailViewModel.updateElement(el.copy(heightFraction = it)) }, valueRange = 0.06f..0.7f)
                                     Slider(value = el.rotationDegrees, onValueChange = { thumbnailViewModel.updateElement(el.copy(rotationDegrees = it)) }, valueRange = -45f..45f)
+                                    Text("Shape fill", style = MaterialTheme.typography.labelSmall)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(editorPalette) { color ->
+                                            FilterChip(
+                                                selected = el.fillColorHex == color,
+                                                onClick = { thumbnailViewModel.updateElement(el.copy(fillColorHex = color)) },
+                                                label = { Text("●", color = Color(color)) }
+                                            )
+                                        }
+                                    }
+                                    Text("Shape border", style = MaterialTheme.typography.labelSmall)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(editorPalette) { color ->
+                                            FilterChip(
+                                                selected = el.borderColorHex == color,
+                                                onClick = { thumbnailViewModel.updateElement(el.copy(borderColorHex = color)) },
+                                                label = { Text("●", color = Color(color)) }
+                                            )
+                                        }
+                                    }
+                                    Text("Border width ${el.borderWidthPx.toInt()} px", style = MaterialTheme.typography.labelSmall)
+                                    Slider(
+                                        value = el.borderWidthPx.coerceIn(0f, 20f),
+                                        onValueChange = { thumbnailViewModel.updateElement(el.copy(borderWidthPx = it)) },
+                                        valueRange = 0f..20f
+                                    )
                                 }
                                 is ThumbnailElement.StickerElement -> {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
