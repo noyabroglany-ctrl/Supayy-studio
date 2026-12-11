@@ -26,6 +26,7 @@ import com.example.sypayy.domain.ThumbnailShapeType
 import com.example.sypayy.domain.TimelineState
 import com.example.sypayy.domain.VideoClip
 import com.example.sypayy.thumbnail.ThumbnailExportFormat
+import com.example.sypayy.thumbnail.ThumbnailHistory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -507,6 +508,12 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
     private val _thumbnailProject = MutableStateFlow(ThumbnailProject())
     val thumbnailProject: StateFlow<ThumbnailProject> = _thumbnailProject.asStateFlow()
 
+    private val editHistory = ThumbnailHistory(_thumbnailProject.value)
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
     private val _selectedElementId = MutableStateFlow<String?>(null)
     val selectedElementId: StateFlow<String?> = _selectedElementId.asStateFlow()
 
@@ -561,8 +568,35 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
     }
 
     fun updateProject(next: ThumbnailProject) {
+        if (next == _thumbnailProject.value) return
+        editHistory.push(next)
         _thumbnailProject.value = next
+        updateHistoryAvailability()
         refreshPreview()
+    }
+
+    fun undo() {
+        if (!editHistory.canUndo) return
+        _thumbnailProject.value = editHistory.undo()
+        updateHistoryAvailability()
+        refreshPreview()
+    }
+
+    fun redo() {
+        if (!editHistory.canRedo) return
+        _thumbnailProject.value = editHistory.redo()
+        updateHistoryAvailability()
+        refreshPreview()
+    }
+
+    private fun resetEditHistory(project: ThumbnailProject) {
+        editHistory.reset(project)
+        updateHistoryAvailability()
+    }
+
+    private fun updateHistoryAvailability() {
+        _canUndo.value = editHistory.canUndo
+        _canRedo.value = editHistory.canRedo
     }
 
     fun setVideoFrameBackground(clip: VideoClip, timeMs: Long) {
@@ -692,6 +726,7 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
     fun loadSavedThumbnail(project: ThumbnailProject) {
         _thumbnailProject.value = project
         _selectedElementId.value = project.elements.firstOrNull()?.id
+        resetEditHistory(project)
         refreshPreview()
     }
 
