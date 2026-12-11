@@ -281,6 +281,18 @@ data class ThumbnailBrushStroke(
 )
 
 @Serializable
+data class ThumbnailMaskStroke(
+    val id: String = UUID.randomUUID().toString(),
+    val points: List<ThumbnailBrushPoint>,
+    val widthFraction: Float = 0.035f
+) {
+    fun normalized(): ThumbnailMaskStroke = copy(
+        points = points.map { it.clamped() },
+        widthFraction = widthFraction.coerceIn(0.002f, 0.12f)
+    )
+}
+
+@Serializable
 data class ThumbnailProject(
     val id: String = UUID.randomUUID().toString(),
     val projectId: String? = null,
@@ -301,6 +313,7 @@ data class ThumbnailProject(
         ThumbnailElement.TextElement()
     ),
     val brushStrokes: List<ThumbnailBrushStroke> = emptyList(),
+    val backgroundMaskStrokes: List<ThumbnailMaskStroke> = emptyList(),
     val exportedImagePath: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
