@@ -705,6 +705,40 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
         )
     }
 
+    fun duplicateElement(id: String) {
+        val current = _thumbnailProject.value
+        val source = current.elements.firstOrNull { it.id == id } ?: return
+        val duplicate = when (source) {
+            is ThumbnailElement.TextElement -> source.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                normX = (source.normX + 0.04f).coerceIn(0.05f, 0.95f),
+                normY = (source.normY + 0.04f).coerceIn(0.05f, 0.95f)
+            )
+            is ThumbnailElement.ShapeElement -> source.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                normX = (source.normX + 0.04f).coerceIn(0.05f, 0.95f),
+                normY = (source.normY + 0.04f).coerceIn(0.05f, 0.95f)
+            )
+            is ThumbnailElement.StickerElement -> source.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                normX = (source.normX + 0.04f).coerceIn(0.05f, 0.95f),
+                normY = (source.normY + 0.04f).coerceIn(0.05f, 0.95f)
+            )
+        }
+        updateProject(current.copy(elements = current.elements + duplicate))
+        _selectedElementId.value = duplicate.id
+    }
+
+    fun alignElementToCenter(id: String, horizontal: Boolean) {
+        val element = _thumbnailProject.value.elements.firstOrNull { it.id == id } ?: return
+        val aligned = when (element) {
+            is ThumbnailElement.TextElement -> if (horizontal) element.copy(normX = 0.5f) else element.copy(normY = 0.5f)
+            is ThumbnailElement.ShapeElement -> if (horizontal) element.copy(normX = 0.5f) else element.copy(normY = 0.5f)
+            is ThumbnailElement.StickerElement -> if (horizontal) element.copy(normX = 0.5f) else element.copy(normY = 0.5f)
+        }
+        updateElement(aligned)
+    }
+
     fun addBrushStroke(points: List<ThumbnailBrushPoint>, colorHex: Long, widthFraction: Float, isEraser: Boolean) {
         if (points.isEmpty()) return
         val stroke = ThumbnailBrushStroke(
