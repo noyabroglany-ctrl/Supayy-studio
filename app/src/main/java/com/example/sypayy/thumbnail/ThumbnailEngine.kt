@@ -94,7 +94,17 @@ class ThumbnailEngine(private val context: Context) {
                 val top = ((bgBitmap.height - cropH) / 2).coerceAtLeast(0)
                 Rect(0, top, bgBitmap.width, top + cropH)
             }
+            canvas.save()
+            canvas.translate(
+                THUMBNAIL_WIDTH / 2f + project.backgroundOffsetX.coerceIn(-1f, 1f) * THUMBNAIL_WIDTH,
+                THUMBNAIL_HEIGHT / 2f + project.backgroundOffsetY.coerceIn(-1f, 1f) * THUMBNAIL_HEIGHT
+            )
+            canvas.rotate(project.backgroundRotationDegrees % 360f)
+            val zoom = project.backgroundZoom.coerceIn(1f, 3f)
+            canvas.scale(zoom, zoom)
+            canvas.translate(-THUMBNAIL_WIDTH / 2f, -THUMBNAIL_HEIGHT / 2f)
             canvas.drawBitmap(bgBitmap, srcRect, Rect(0, 0, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT), bgPaint)
+            canvas.restore()
             if (!bgBitmap.isRecycled) bgBitmap.recycle()
         } else {
             val backdropPaint = Paint().apply {
