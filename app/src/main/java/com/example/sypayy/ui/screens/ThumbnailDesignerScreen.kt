@@ -119,6 +119,7 @@ fun ThumbnailDesignerScreen(
     var frameTimestampMs by remember { mutableFloatStateOf(project.backgroundFrameTimeMs.toFloat()) }
     var brushMode by remember { mutableStateOf(false) }
     var eraserMode by remember { mutableStateOf(false) }
+    var maskMode by remember { mutableStateOf(false) }
     var brushWidth by remember { mutableFloatStateOf(0.012f) }
     var brushColor by remember { mutableStateOf(0xFFFF3B30L) }
     val pendingBrushPoints = remember { mutableStateListOf<Offset>() }
@@ -167,33 +168,43 @@ fun ThumbnailDesignerScreen(
                         modifier = Modifier.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Brush & Eraser", style = MaterialTheme.typography.titleSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Brush, Eraser & Background Mask", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(
                                 selected = brushMode && !eraserMode,
-                                onClick = { brushMode = true; eraserMode = false },
+                                onClick = { brushMode = true; eraserMode = false; maskMode = false },
                                 label = { Text("Brush") },
                                 modifier = Modifier.weight(1f)
                             )
                             FilterChip(
                                 selected = brushMode && eraserMode,
-                                onClick = { brushMode = true; eraserMode = true },
+                                onClick = { brushMode = true; eraserMode = true; maskMode = false },
                                 label = { Text("Eraser") },
                                 modifier = Modifier.weight(1f)
                             )
+                            FilterChip(
+                                selected = maskMode,
+                                onClick = { maskMode = true; brushMode = false; eraserMode = false },
+                                label = { Text("Mask") },
+                                modifier = Modifier.weight(1f)
+                            )
                             OutlinedButton(
-                                onClick = { brushMode = false; eraserMode = false },
+                                onClick = { brushMode = false; eraserMode = false; maskMode = false },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Select") }
                         }
-                        if (brushMode) {
-                            Text("Brush size ${(brushWidth * 1280).toInt()} px", style = MaterialTheme.typography.labelSmall)
+                        if (brushMode || maskMode) {
+                            Text(
+                                (if (maskMode) "Mask brush size " else "Brush size ") +
+                                    (brushWidth * 1280).toInt() + " px",
+                                style = MaterialTheme.typography.labelSmall
+                            )
                             Slider(
                                 value = brushWidth,
                                 onValueChange = { brushWidth = it },
-                                valueRange = 0.003f..0.06f
+                                valueRange = 0.003f..0.12f
                             )
-                            if (!eraserMode) {
+                            if (brushMode && !eraserMode) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf(0xFFFF3B30L, 0xFFFFFFFFL, 0xFF111111L, 0xFFFFD60AL, 0xFF30D158L, 0xFF0A84FFL).forEach { color ->
                                         FilterChip(
@@ -207,7 +218,11 @@ fun ThumbnailDesignerScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                if (brushMode) "Canvas-da barmagyň bilen çek." else "Canvas-da gatlagy süýşür.",
+                                when {
+                                    maskMode -> "Mask: photo bölegini aýyr, aşagyndaky fon açylar."
+                                    brushMode -> "Canvas-da barmagyň bilen çek."
+                                    else -> "Canvas-da gatlagy süýşür."
+                                },
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -215,6 +230,13 @@ fun ThumbnailDesignerScreen(
                                 onClick = thumbnailViewModel::clearBrushStrokes,
                                 enabled = project.brushStrokes.isNotEmpty()
                             ) { Text("Clear paint") }
+                        }
+                        if (maskMode || project.backgroundMaskStrokes.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = thumbnailViewModel::clearBackgroundMask,
+                                enabled = project.backgroundMaskStrokes.isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Clear background mask") }
                         }
                     }
                 }
@@ -228,16 +250,16 @@ fun ThumbnailDesignerScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color.Black)
                         .border(1.dp, StudioViolet, RoundedCornerShape(14.dp))
-                        .pointerInput(selectedElement?.id, brushMode, eraserMode, brushWidth, brushColor) {
+                        .pointerInput(selectedElement?.id, brushMode, eraserMode, maskMode, brushWidth, brushColor) {
                             detectDragGestures(
                                 onDragStart = { offset ->
-                                    if (brushMode) {
+                                    if (brushMode || maskMode) {
                                         pendingBrushPoints.clear()
                                         pendingBrushPoints.add(offset)
                                     }
                                 },
                                 onDragEnd = {
-                                    if (brushMode && pendingBrushPoints.isNotEmpty()) {
+                                    if ((brushMode || maskMode) && pendingBrushPoints.isNotEmpty()) {
                                         val w = size.width.toFloat().coerceAtLeast(1f)
                                         val h = size.height.toFloat().coerceAtLeast(1f)
                                         val normalized = pendingBrushPoints.map { point ->
@@ -246,19 +268,23 @@ fun ThumbnailDesignerScreen(
                                                 y = (point.y / h).coerceIn(0f, 1f)
                                             )
                                         }
-                                        thumbnailViewModel.addBrushStroke(
-                                            points = normalized,
-                                            colorHex = brushColor,
-                                            widthFraction = brushWidth,
-                                            isEraser = eraserMode
-                                        )
+                                        if (maskMode) {
+                                            thumbnailViewModel.addBackgroundMaskStroke(normalized, brushWidth)
+                                        } else {
+                                            thumbnailViewModel.addBrushStroke(
+                                                points = normalized,
+                                                colorHex = brushColor,
+                                                widthFraction = brushWidth,
+                                                isEraser = eraserMode
+                                            )
+                                        }
                                         pendingBrushPoints.clear()
                                     }
                                 },
                                 onDragCancel = { pendingBrushPoints.clear() }
                             ) { change, dragAmount ->
                                 change.consume()
-                                if (brushMode) {
+                                if (brushMode || maskMode) {
                                     pendingBrushPoints.add(change.position)
                                 } else {
                                     val el = selectedElement ?: return@detectDragGestures
