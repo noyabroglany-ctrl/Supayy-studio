@@ -60,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -78,6 +80,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.sypayy.domain.FilterPreset
 import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.domain.ThumbnailElement
+import com.example.sypayy.domain.ThumbnailBrushPoint
 import com.example.sypayy.domain.ThumbnailShapeType
 import com.example.sypayy.thumbnail.ThumbnailExportFormat
 import com.example.sypayy.ui.viewmodel.ThumbnailViewModel
@@ -114,6 +117,11 @@ fun ThumbnailDesignerScreen(
     var aiBgPrompt by remember { mutableStateOf("Vibrant dramatic mountain sunrise sky, ultra crisp") }
     var selectedClipIndex by remember { mutableStateOf(0) }
     var frameTimestampMs by remember { mutableFloatStateOf(project.backgroundFrameTimeMs.toFloat()) }
+    var brushMode by remember { mutableStateOf(false) }
+    var eraserMode by remember { mutableStateOf(false) }
+    var brushWidth by remember { mutableFloatStateOf(0.012f) }
+    var brushColor by remember { mutableStateOf(0xFFFF3B30L) }
+    val pendingBrushPoints = remember { mutableStateListOf<Offset>() }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -154,6 +162,65 @@ fun ThumbnailDesignerScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
+                Card(colors = CardDefaults.cardColors(containerColor = StudioSurface)) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Brush & Eraser", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = brushMode && !eraserMode,
+                                onClick = { brushMode = true; eraserMode = false },
+                                label = { Text("Brush") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = brushMode && eraserMode,
+                                onClick = { brushMode = true; eraserMode = true },
+                                label = { Text("Eraser") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = { brushMode = false; eraserMode = false },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Select") }
+                        }
+                        if (brushMode) {
+                            Text("Brush size ${(brushWidth * 1280).toInt()} px", style = MaterialTheme.typography.labelSmall)
+                            Slider(
+                                value = brushWidth,
+                                onValueChange = { brushWidth = it },
+                                valueRange = 0.003f..0.06f
+                            )
+                            if (!eraserMode) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(0xFFFF3B30L, 0xFFFFFFFFL, 0xFF111111L, 0xFFFFD60AL, 0xFF30D158L, 0xFF0A84FFL).forEach { color ->
+                                        FilterChip(
+                                            selected = brushColor == color,
+                                            onClick = { brushColor = color },
+                                            label = { Text("●", color = Color(color)) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                if (brushMode) "Canvas-da barmagyň bilen çek." else "Canvas-da gatlagy süýşür.",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedButton(
+                                onClick = thumbnailViewModel::clearBrushStrokes,
+                                enabled = project.brushStrokes.isNotEmpty()
+                            ) { Text("Clear paint") }
+                        }
+                    }
+                }
+            }
+
+            item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -161,20 +228,51 @@ fun ThumbnailDesignerScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color.Black)
                         .border(1.dp, StudioViolet, RoundedCornerShape(14.dp))
-                        .pointerInput(selectedElement?.id) {
-                            detectDragGestures { change, dragAmount ->
+                        .pointerInput(selectedElement?.id, brushMode, eraserMode, brushWidth, brushColor) {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    if (brushMode) {
+                                        pendingBrushPoints.clear()
+                                        pendingBrushPoints.add(offset)
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (brushMode && pendingBrushPoints.isNotEmpty()) {
+                                        val w = size.width.toFloat().coerceAtLeast(1f)
+                                        val h = size.height.toFloat().coerceAtLeast(1f)
+                                        val normalized = pendingBrushPoints.map { point ->
+                                            ThumbnailBrushPoint(
+                                                x = (point.x / w).coerceIn(0f, 1f),
+                                                y = (point.y / h).coerceIn(0f, 1f)
+                                            )
+                                        }
+                                        thumbnailViewModel.addBrushStroke(
+                                            points = normalized,
+                                            colorHex = brushColor,
+                                            widthFraction = brushWidth,
+                                            isEraser = eraserMode
+                                        )
+                                        pendingBrushPoints.clear()
+                                    }
+                                },
+                                onDragCancel = { pendingBrushPoints.clear() }
+                            ) { change, dragAmount ->
                                 change.consume()
-                                val el = selectedElement ?: return@detectDragGestures
-                                val dx = dragAmount.x / size.width.coerceAtLeast(1)
-                                val dy = dragAmount.y / size.height.coerceAtLeast(1)
-                                val nx = (el.normX + dx).coerceIn(0.05f, 0.95f)
-                                val ny = (el.normY + dy).coerceIn(0.05f, 0.95f)
-                                val updated = when (el) {
-                                    is ThumbnailElement.TextElement -> el.copy(normX = nx, normY = ny)
-                                    is ThumbnailElement.ShapeElement -> el.copy(normX = nx, normY = ny)
-                                    is ThumbnailElement.StickerElement -> el.copy(normX = nx, normY = ny)
+                                if (brushMode) {
+                                    pendingBrushPoints.add(change.position)
+                                } else {
+                                    val el = selectedElement ?: return@detectDragGestures
+                                    val dx = dragAmount.x / size.width.coerceAtLeast(1)
+                                    val dy = dragAmount.y / size.height.coerceAtLeast(1)
+                                    val nx = (el.normX + dx).coerceIn(0.05f, 0.95f)
+                                    val ny = (el.normY + dy).coerceIn(0.05f, 0.95f)
+                                    val updated = when (el) {
+                                        is ThumbnailElement.TextElement -> el.copy(normX = nx, normY = ny)
+                                        is ThumbnailElement.ShapeElement -> el.copy(normX = nx, normY = ny)
+                                        is ThumbnailElement.StickerElement -> el.copy(normX = nx, normY = ny)
+                                    }
+                                    thumbnailViewModel.updateElement(updated)
                                 }
-                                thumbnailViewModel.updateElement(updated)
                             }
                         },
                     contentAlignment = Alignment.Center
