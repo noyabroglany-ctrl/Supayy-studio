@@ -23,6 +23,7 @@ import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.domain.ThumbnailElement
 import com.example.sypayy.domain.ThumbnailBrushPoint
 import com.example.sypayy.domain.ThumbnailBrushStroke
+import com.example.sypayy.domain.ThumbnailMaskStroke
 import com.example.sypayy.domain.ThumbnailProject
 import com.example.sypayy.domain.ThumbnailShapeType
 import com.example.sypayy.domain.TimelineState
@@ -718,6 +719,24 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
     fun clearBrushStrokes() {
         if (_thumbnailProject.value.brushStrokes.isEmpty()) return
         updateProject(_thumbnailProject.value.copy(brushStrokes = emptyList()))
+    }
+
+    fun addBackgroundMaskStroke(points: List<ThumbnailBrushPoint>, widthFraction: Float) {
+        if (points.isEmpty()) return
+        val stroke = ThumbnailMaskStroke(
+            points = points,
+            widthFraction = widthFraction
+        ).normalized()
+        updateProject(
+            _thumbnailProject.value.copy(
+                backgroundMaskStrokes = _thumbnailProject.value.backgroundMaskStrokes + stroke
+            )
+        )
+    }
+
+    fun clearBackgroundMask() {
+        if (_thumbnailProject.value.backgroundMaskStrokes.isEmpty()) return
+        updateProject(_thumbnailProject.value.copy(backgroundMaskStrokes = emptyList()))
     }
 
     fun setElementVisibility(id: String, visible: Boolean) {
