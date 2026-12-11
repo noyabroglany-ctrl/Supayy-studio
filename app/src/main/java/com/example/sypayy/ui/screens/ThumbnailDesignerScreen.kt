@@ -343,6 +343,46 @@ fun ThumbnailDesignerScreen(
                             }
                         }
 
+                        Text("Crop & Rotate Background", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { thumbnailViewModel.rotateBackground(-90f) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("↶ 90°") }
+                            OutlinedButton(
+                                onClick = { thumbnailViewModel.rotateBackground(90f) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("90° ↷") }
+                            OutlinedButton(
+                                onClick = thumbnailViewModel::resetBackgroundTransform,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Reset") }
+                        }
+                        Text("Zoom \${(project.backgroundZoom * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = project.backgroundZoom.coerceIn(1f, 3f),
+                            onValueChange = {
+                                thumbnailViewModel.setBackgroundCrop(it, project.backgroundOffsetX, project.backgroundOffsetY)
+                            },
+                            valueRange = 1f..3f
+                        )
+                        Text("Crop position — Horizontal", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = project.backgroundOffsetX.coerceIn(-0.5f, 0.5f),
+                            onValueChange = {
+                                thumbnailViewModel.setBackgroundCrop(project.backgroundZoom, it, project.backgroundOffsetY)
+                            },
+                            valueRange = -0.5f..0.5f
+                        )
+                        Text("Crop position — Vertical", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = project.backgroundOffsetY.coerceIn(-0.5f, 0.5f),
+                            onValueChange = {
+                                thumbnailViewModel.setBackgroundCrop(project.backgroundZoom, project.backgroundOffsetX, it)
+                            },
+                            valueRange = -0.5f..0.5f
+                        )
+
                         if (projectClips.isNotEmpty()) {
                             val activeClip = projectClips.getOrNull(selectedClipIndex) ?: projectClips.first()
                             Text("Extract Video Frame (${frameTimestampMs.toLong()} ms)", style = MaterialTheme.typography.labelSmall)
