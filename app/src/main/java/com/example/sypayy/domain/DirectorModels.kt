@@ -206,6 +206,13 @@ enum class ThumbnailShapeType(val label: String) {
 }
 
 @Serializable
+enum class ThumbnailTextAlignment(val label: String) {
+    START("Left"),
+    CENTER("Center"),
+    END("Right")
+}
+
+@Serializable
 sealed interface ThumbnailElement {
     val id: String
     val normX: Float
@@ -230,6 +237,10 @@ sealed interface ThumbnailElement {
         val backgroundCornerRadiusPx: Float = 24f,
         val backgroundPaddingPx: Float = 16f,
         val font: TextFontOption = TextFontOption.BEBAS_NEUE,
+        val textAlignment: ThumbnailTextAlignment = ThumbnailTextAlignment.CENTER,
+        val letterSpacing: Float = 0f,
+        val lineSpacingMultiplier: Float = 1f,
+        val lineSpacingExtraPx: Float = 0f,
         override val rotationDegrees: Float = 0f,
         override val opacity: Float = 1f,
         override val visible: Boolean = true
