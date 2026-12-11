@@ -50,8 +50,8 @@ class ThumbnailHistoryTest {
     @Test
     fun brushPointsAreClampedToTheCanvasBounds() {
         val point = ThumbnailBrushPoint(x = -0.4f, y = 1.7f).clamped()
-        assertEquals(0f, point.x)
-        assertEquals(1f, point.y)
+        assertEquals(0f, point.x, 0f)
+        assertEquals(1f, point.y, 0f)
     }
 
     @Test
