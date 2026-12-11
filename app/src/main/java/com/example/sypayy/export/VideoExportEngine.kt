@@ -5,8 +5,10 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
@@ -134,8 +136,10 @@ class VideoExportEngine(private val context: Context) {
                 activeOverlays = activeOverlays,
                 motionTracks = timeline.motionTracks
             )
+            // The MediaItem clipping configuration (or imageDurationMs above) is the
+            // authoritative source duration. Overriding it here with sourceDurationMs
+            // breaks trimmed clips and can bypass image clip timing.
             EditedMediaItem.Builder(mediaBuilder.build())
-                .setDurationUs(clip.sourceDurationMs * 1000L)
                 .setFrameRate(config.frameRate)
                 .setRemoveAudio(clip.isMuted || clip.isImage || clip.isFreezeFrame)
                 .setEffects(itemEffects)
@@ -146,7 +150,9 @@ class VideoExportEngine(private val context: Context) {
         sequences.add(EditedMediaItemSequence.withAudioAndVideoFrom(mainItems))
 
         if (timeline.audioClips.isNotEmpty()) {
-            val audioItems = timeline.audioClips.map { audio ->
+            // Each audio clip gets its own parallel sequence. A single sequence would
+            // concatenate clips, losing timelineStartMs and preventing overlapping tracks.
+            timeline.audioClips.forEach { audio ->
                 val item = MediaItem.Builder()
                     .setUri(Uri.parse(audio.uriString))
                     .setClippingConfiguration(
@@ -163,13 +169,27 @@ class VideoExportEngine(private val context: Context) {
                     clipDurationMs = audio.durationMs,
                     keyframeTracks = if (audio.isMuted) emptyList() else audio.keyframeTracks
                 )
-                EditedMediaItem.Builder(item)
-                    .setDurationUs(audio.sourceDurationMs * 1000L)
+                val audioSpeed = audio.speed.coerceIn(0.5f, 2.0f)
+                val editedAudio = EditedMediaItem.Builder(item)
                     .setRemoveVideo(true)
+                    .setSpeed(object : SpeedProvider {
+                        override fun getSpeed(timeUs: Long): Float = audioSpeed
+                        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                    })
                     .setEffects(Effects(listOf(proc), emptyList()))
                     .build()
+
+                val startUs = audio.timelineStartMs.coerceAtLeast(0L) * 1_000L
+                val audioSequenceBuilder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+                if (startUs > 0L) {
+                    // Media3 requires an audio track to be forced when a sequence
+                    // begins with a silent gap.
+                    audioSequenceBuilder.experimentalSetForceAudioTrack(true)
+                    audioSequenceBuilder.addGap(startUs)
+                }
+                audioSequenceBuilder.addItem(editedAudio)
+                sequences.add(audioSequenceBuilder.build())
             }
-            sequences.add(EditedMediaItemSequence.withAudioFrom(audioItems))
         }
 
         val composition = Composition.Builder(sequences)

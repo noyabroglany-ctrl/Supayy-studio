@@ -9,6 +9,8 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
@@ -21,8 +23,11 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import com.example.sypayy.domain.FilterPreset
 import com.example.sypayy.domain.ThumbnailElement
+import com.example.sypayy.domain.ThumbnailBrushStroke
+import com.example.sypayy.domain.ThumbnailMaskStroke
 import com.example.sypayy.domain.ThumbnailProject
 import com.example.sypayy.domain.ThumbnailShapeType
+import com.example.sypayy.domain.ThumbnailTextAlignment
 import com.example.sypayy.text.OverlayBitmapRenderer
 import com.example.sypayy.utils.StorageUtils
 import kotlinx.coroutines.Dispatchers
@@ -74,11 +79,19 @@ class ThumbnailEngine(private val context: Context) {
         val output = Bitmap.createBitmap(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
 
-        // 1. Draw Background (image/video frame or studio backdrop)
-        val bgBitmap = loadBackgroundBitmap(project)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        // 1. Draw the studio backdrop first. Masked photo pixels reveal this layer.
+        val backdropPaint = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(),
+                intArrayOf(Color.parseColor("#18122B"), Color.parseColor("#2E1A47"), Color.parseColor("#0F2027")),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
             colorFilter = ColorMatrixColorFilter(buildColorMatrix(project))
         }
+        canvas.drawRect(0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(), backdropPaint)
+
+        val bgBitmap = loadBackgroundBitmap(project)
         if (bgBitmap != null) {
             val srcAspect = bgBitmap.width.toFloat() / bgBitmap.height.coerceAtLeast(1)
             val dstAspect = THUMBNAIL_WIDTH.toFloat() / THUMBNAIL_HEIGHT
@@ -91,19 +104,38 @@ class ThumbnailEngine(private val context: Context) {
                 val top = ((bgBitmap.height - cropH) / 2).coerceAtLeast(0)
                 Rect(0, top, bgBitmap.width, top + cropH)
             }
-            canvas.drawBitmap(bgBitmap, srcRect, Rect(0, 0, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT), bgPaint)
-            if (!bgBitmap.isRecycled) bgBitmap.recycle()
-        } else {
-            val backdropPaint = Paint().apply {
-                shader = LinearGradient(
-                    0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(),
-                    intArrayOf(Color.parseColor("#18122B"), Color.parseColor("#2E1A47"), Color.parseColor("#0F2027")),
-                    floatArrayOf(0f, 0.55f, 1f),
-                    Shader.TileMode.CLAMP
-                )
+            val backgroundLayerSave = canvas.saveLayer(
+                0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(), null
+            )
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 colorFilter = ColorMatrixColorFilter(buildColorMatrix(project))
             }
-            canvas.drawRect(0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(), backdropPaint)
+            canvas.save()
+            canvas.translate(
+                THUMBNAIL_WIDTH / 2f + project.backgroundOffsetX.coerceIn(-1f, 1f) * THUMBNAIL_WIDTH,
+                THUMBNAIL_HEIGHT / 2f + project.backgroundOffsetY.coerceIn(-1f, 1f) * THUMBNAIL_HEIGHT
+            )
+            val rotation = ((project.backgroundRotationDegrees % 360f) + 360f) % 360f
+            canvas.rotate(rotation)
+            val isQuarterTurn = kotlin.math.abs(rotation - 90f) < 0.1f ||
+                kotlin.math.abs(rotation - 270f) < 0.1f
+            val rotationFill = if (isQuarterTurn) {
+                THUMBNAIL_WIDTH.toFloat() / THUMBNAIL_HEIGHT
+            } else {
+                1f
+            }
+            val zoom = project.backgroundZoom.coerceIn(1f, 3f) * rotationFill
+            canvas.scale(zoom, zoom)
+            canvas.translate(-THUMBNAIL_WIDTH / 2f, -THUMBNAIL_HEIGHT / 2f)
+            canvas.drawBitmap(bgBitmap, srcRect, Rect(0, 0, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT), bgPaint)
+            canvas.restore()
+
+            // Clear only the photo layer; the studio backdrop remains underneath.
+            project.backgroundMaskStrokes.forEach { stroke ->
+                drawBackgroundMaskStroke(canvas, stroke)
+            }
+            canvas.restoreToCount(backgroundLayerSave)
+            if (!bgBitmap.isRecycled) bgBitmap.recycle()
         }
 
         // Subtle dark vignette for text contrast
@@ -117,8 +149,21 @@ class ThumbnailEngine(private val context: Context) {
         }
         canvas.drawRect(0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(), vignettePaint)
 
+        // Draw brush strokes on an isolated transparent layer so the eraser
+        // removes paint marks without cutting holes through the photo itself.
+        if (project.brushStrokes.isNotEmpty()) {
+            val paintLayer = Bitmap.createBitmap(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, Bitmap.Config.ARGB_8888)
+            val paintCanvas = Canvas(paintLayer)
+            project.brushStrokes.forEach { stroke ->
+                drawBrushStroke(paintCanvas, stroke)
+            }
+            canvas.drawBitmap(paintLayer, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG))
+            paintLayer.recycle()
+        }
+
         // 2. Render Elements in Layer Order
         for (el in project.elements) {
+            if (!el.visible) continue
             when (el) {
                 is ThumbnailElement.ShapeElement -> drawShape(canvas, el)
                 is ThumbnailElement.StickerElement -> drawSticker(canvas, el)
@@ -212,6 +257,68 @@ class ThumbnailEngine(private val context: Context) {
         return cm
     }
 
+    private fun drawBrushStroke(canvas: Canvas, stroke: ThumbnailBrushStroke) {
+        if (stroke.points.isEmpty()) return
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = (stroke.widthFraction.coerceIn(0.002f, 0.12f) * THUMBNAIL_WIDTH)
+                .coerceAtLeast(2f)
+            if (stroke.isEraser) {
+                color = Color.TRANSPARENT
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+            } else {
+                color = stroke.colorHex.toInt()
+            }
+        }
+        val path = Path()
+        val first = stroke.points.first().clamped()
+        path.moveTo(first.x * THUMBNAIL_WIDTH, first.y * THUMBNAIL_HEIGHT)
+        if (stroke.points.size == 1) {
+            val radius = paint.strokeWidth / 2f
+            canvas.drawCircle(first.x * THUMBNAIL_WIDTH, first.y * THUMBNAIL_HEIGHT, radius, Paint(paint).apply {
+                style = Paint.Style.FILL
+            })
+        } else {
+            stroke.points.drop(1).forEach { point ->
+                val p = point.clamped()
+                path.lineTo(p.x * THUMBNAIL_WIDTH, p.y * THUMBNAIL_HEIGHT)
+            }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    private fun drawBackgroundMaskStroke(canvas: Canvas, stroke: ThumbnailMaskStroke) {
+        val normalized = stroke.normalized()
+        if (normalized.points.isEmpty()) return
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            color = Color.TRANSPARENT
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = (normalized.widthFraction * THUMBNAIL_WIDTH).coerceAtLeast(2f)
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        }
+        val first = normalized.points.first()
+        val x = first.x * THUMBNAIL_WIDTH
+        val y = first.y * THUMBNAIL_HEIGHT
+        if (normalized.points.size == 1) {
+            canvas.drawCircle(
+                x, y, paint.strokeWidth / 2f,
+                Paint(paint).apply { style = Paint.Style.FILL }
+            )
+            return
+        }
+        val path = Path().apply {
+            moveTo(x, y)
+            normalized.points.drop(1).forEach { point ->
+                lineTo(point.x * THUMBNAIL_WIDTH, point.y * THUMBNAIL_HEIGHT)
+            }
+        }
+        canvas.drawPath(path, paint)
+    }
+
     private fun drawShape(canvas: Canvas, el: ThumbnailElement.ShapeElement) {
         val cx = el.normX.coerceIn(0f, 1f) * THUMBNAIL_WIDTH
         val cy = el.normY.coerceIn(0f, 1f) * THUMBNAIL_HEIGHT
@@ -297,15 +404,35 @@ class ThumbnailEngine(private val context: Context) {
             alpha = alphaVal
             if (el.shadowEnabled) setShadowLayer(12f, 5f, 5f, Color.argb(200, 0, 0, 0))
         }
-        val layout = StaticLayout.Builder
-            .obtain(text, 0, text.length, fillPaint, maxW)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .build()
+        val layout = buildTextLayout(text, fillPaint, maxW, el)
 
         canvas.save()
         canvas.translate(cx, cy)
         canvas.rotate(el.rotationDegrees)
         canvas.translate(-maxW / 2f, -layout.height / 2f)
+
+        if (el.backgroundEnabled) {
+            val lineLeft = (0 until layout.lineCount).minOfOrNull { layout.getLineLeft(it) } ?: 0f
+            val lineRight = (0 until layout.lineCount).maxOfOrNull { layout.getLineRight(it) } ?: 0f
+            val padding = el.backgroundPaddingPx.coerceIn(0f, 64f)
+            val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = el.backgroundColorHex.toInt()
+                alpha = (Color.alpha(el.backgroundColorHex.toInt()) * el.opacity).toInt().coerceIn(0, 255)
+                style = Paint.Style.FILL
+            }
+            val backgroundRect = RectF(
+                lineLeft - padding,
+                -padding,
+                lineRight + padding,
+                layout.height + padding
+            )
+            canvas.drawRoundRect(
+                backgroundRect,
+                el.backgroundCornerRadiusPx.coerceIn(0f, 96f),
+                el.backgroundCornerRadiusPx.coerceIn(0f, 96f),
+                backgroundPaint
+            )
+        }
 
         if (el.outlineWidthPx > 0f) {
             val strokePaint = TextPaint(fillPaint).apply {
@@ -314,13 +441,31 @@ class ThumbnailEngine(private val context: Context) {
                 color = el.outlineColorHex.toInt()
                 clearShadowLayer()
             }
-            StaticLayout.Builder
-                .obtain(text, 0, text.length, strokePaint, maxW)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .build()
-                .draw(canvas)
+            buildTextLayout(text, strokePaint, maxW, el).draw(canvas)
         }
         layout.draw(canvas)
         canvas.restore()
+    }
+
+    private fun buildTextLayout(
+        text: String,
+        paint: TextPaint,
+        maxWidth: Int,
+        element: ThumbnailElement.TextElement
+    ): StaticLayout {
+        paint.letterSpacing = element.letterSpacing.coerceIn(-0.1f, 0.3f)
+        val alignment = when (element.textAlignment) {
+            ThumbnailTextAlignment.START -> Layout.Alignment.ALIGN_NORMAL
+            ThumbnailTextAlignment.CENTER -> Layout.Alignment.ALIGN_CENTER
+            ThumbnailTextAlignment.END -> Layout.Alignment.ALIGN_OPPOSITE
+        }
+        return StaticLayout.Builder
+            .obtain(text, 0, text.length, paint, maxWidth)
+            .setAlignment(alignment)
+            .setLineSpacing(
+                element.lineSpacingExtraPx.coerceIn(-20f, 80f),
+                element.lineSpacingMultiplier.coerceIn(0.5f, 2.5f)
+            )
+            .build()
     }
 }

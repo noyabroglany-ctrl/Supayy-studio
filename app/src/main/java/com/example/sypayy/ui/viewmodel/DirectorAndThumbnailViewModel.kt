@@ -21,11 +21,15 @@ import com.example.sypayy.domain.SubtitleLanguageOption
 import com.example.sypayy.domain.TargetPlatform
 import com.example.sypayy.domain.TextFontOption
 import com.example.sypayy.domain.ThumbnailElement
+import com.example.sypayy.domain.ThumbnailBrushPoint
+import com.example.sypayy.domain.ThumbnailBrushStroke
+import com.example.sypayy.domain.ThumbnailMaskStroke
 import com.example.sypayy.domain.ThumbnailProject
 import com.example.sypayy.domain.ThumbnailShapeType
 import com.example.sypayy.domain.TimelineState
 import com.example.sypayy.domain.VideoClip
 import com.example.sypayy.thumbnail.ThumbnailExportFormat
+import com.example.sypayy.thumbnail.ThumbnailHistory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -507,6 +511,12 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
     private val _thumbnailProject = MutableStateFlow(ThumbnailProject())
     val thumbnailProject: StateFlow<ThumbnailProject> = _thumbnailProject.asStateFlow()
 
+    private val editHistory = ThumbnailHistory(_thumbnailProject.value)
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
     private val _selectedElementId = MutableStateFlow<String?>(null)
     val selectedElementId: StateFlow<String?> = _selectedElementId.asStateFlow()
 
@@ -561,8 +571,35 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
     }
 
     fun updateProject(next: ThumbnailProject) {
+        if (next == _thumbnailProject.value) return
+        editHistory.push(next)
         _thumbnailProject.value = next
+        updateHistoryAvailability()
         refreshPreview()
+    }
+
+    fun undo() {
+        if (!editHistory.canUndo) return
+        _thumbnailProject.value = editHistory.undo()
+        updateHistoryAvailability()
+        refreshPreview()
+    }
+
+    fun redo() {
+        if (!editHistory.canRedo) return
+        _thumbnailProject.value = editHistory.redo()
+        updateHistoryAvailability()
+        refreshPreview()
+    }
+
+    private fun resetEditHistory(project: ThumbnailProject) {
+        editHistory.reset(project)
+        updateHistoryAvailability()
+    }
+
+    private fun updateHistoryAvailability() {
+        _canUndo.value = editHistory.canUndo
+        _canRedo.value = editHistory.canRedo
     }
 
     fun setVideoFrameBackground(clip: VideoClip, timeMs: Long) {
@@ -581,6 +618,33 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
                 backgroundUriString = uri.toString(),
                 backgroundIsVideo = false,
                 backgroundFrameTimeMs = 0L
+            )
+        )
+    }
+
+    fun rotateBackground(degrees: Float) {
+        val current = _thumbnailProject.value
+        updateProject(current.copy(backgroundRotationDegrees = (current.backgroundRotationDegrees + degrees) % 360f))
+    }
+
+    fun setBackgroundCrop(zoom: Float, offsetX: Float, offsetY: Float) {
+        updateProject(
+            _thumbnailProject.value.copy(
+                backgroundZoom = zoom.coerceIn(1f, 3f),
+                backgroundOffsetX = offsetX.coerceIn(-0.5f, 0.5f),
+                backgroundOffsetY = offsetY.coerceIn(-0.5f, 0.5f)
+            )
+        )
+    }
+
+    fun resetBackgroundTransform() {
+        val current = _thumbnailProject.value
+        updateProject(
+            current.copy(
+                backgroundRotationDegrees = 0f,
+                backgroundZoom = 1f,
+                backgroundOffsetX = 0f,
+                backgroundOffsetY = 0f
             )
         )
     }
@@ -641,6 +705,95 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
         )
     }
 
+    fun duplicateElement(id: String) {
+        val current = _thumbnailProject.value
+        val source = current.elements.firstOrNull { it.id == id } ?: return
+        val duplicate = when (source) {
+            is ThumbnailElement.TextElement -> source.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                normX = (source.normX + 0.04f).coerceIn(0.05f, 0.95f),
+                normY = (source.normY + 0.04f).coerceIn(0.05f, 0.95f)
+            )
+            is ThumbnailElement.ShapeElement -> source.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                normX = (source.normX + 0.04f).coerceIn(0.05f, 0.95f),
+                normY = (source.normY + 0.04f).coerceIn(0.05f, 0.95f)
+            )
+            is ThumbnailElement.StickerElement -> source.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                normX = (source.normX + 0.04f).coerceIn(0.05f, 0.95f),
+                normY = (source.normY + 0.04f).coerceIn(0.05f, 0.95f)
+            )
+        }
+        updateProject(current.copy(elements = current.elements + duplicate))
+        _selectedElementId.value = duplicate.id
+    }
+
+    fun alignElementToCenter(id: String, horizontal: Boolean) {
+        val element = _thumbnailProject.value.elements.firstOrNull { it.id == id } ?: return
+        val aligned = when (element) {
+            is ThumbnailElement.TextElement -> if (horizontal) element.copy(normX = 0.5f) else element.copy(normY = 0.5f)
+            is ThumbnailElement.ShapeElement -> if (horizontal) element.copy(normX = 0.5f) else element.copy(normY = 0.5f)
+            is ThumbnailElement.StickerElement -> if (horizontal) element.copy(normX = 0.5f) else element.copy(normY = 0.5f)
+        }
+        updateElement(aligned)
+    }
+
+    fun addBrushStroke(points: List<ThumbnailBrushPoint>, colorHex: Long, widthFraction: Float, isEraser: Boolean) {
+        if (points.isEmpty()) return
+        val stroke = ThumbnailBrushStroke(
+            points = points.map { it.clamped() },
+            colorHex = colorHex,
+            widthFraction = widthFraction.coerceIn(0.002f, 0.12f),
+            isEraser = isEraser
+        )
+        updateProject(_thumbnailProject.value.copy(brushStrokes = _thumbnailProject.value.brushStrokes + stroke))
+    }
+
+    fun clearBrushStrokes() {
+        if (_thumbnailProject.value.brushStrokes.isEmpty()) return
+        updateProject(_thumbnailProject.value.copy(brushStrokes = emptyList()))
+    }
+
+    fun addBackgroundMaskStroke(points: List<ThumbnailBrushPoint>, widthFraction: Float) {
+        if (points.isEmpty()) return
+        val stroke = ThumbnailMaskStroke(
+            points = points,
+            widthFraction = widthFraction
+        ).normalized()
+        updateProject(
+            _thumbnailProject.value.copy(
+                backgroundMaskStrokes = _thumbnailProject.value.backgroundMaskStrokes + stroke
+            )
+        )
+    }
+
+    fun clearBackgroundMask() {
+        if (_thumbnailProject.value.backgroundMaskStrokes.isEmpty()) return
+        updateProject(_thumbnailProject.value.copy(backgroundMaskStrokes = emptyList()))
+    }
+
+    fun setElementVisibility(id: String, visible: Boolean) {
+        val next = _thumbnailProject.value.elements.map { element ->
+            if (element.id != id) element else when (element) {
+                is ThumbnailElement.TextElement -> element.copy(visible = visible)
+                is ThumbnailElement.ShapeElement -> element.copy(visible = visible)
+                is ThumbnailElement.StickerElement -> element.copy(visible = visible)
+            }
+        }
+        updateProject(_thumbnailProject.value.copy(elements = next))
+    }
+
+    fun moveElement(id: String, offset: Int) {
+        val current = _thumbnailProject.value.elements
+        val from = current.indexOfFirst { it.id == id }
+        if (from < 0) return
+        val to = (from + offset).coerceIn(0, current.lastIndex)
+        if (from == to) return
+        val reordered = current.toMutableList().apply { add(to, removeAt(from)) }
+        updateProject(_thumbnailProject.value.copy(elements = reordered))
+    }
+
     fun deleteElement(id: String) {
         updateProject(
             _thumbnailProject.value.copy(
@@ -671,6 +824,7 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
     fun loadSavedThumbnail(project: ThumbnailProject) {
         _thumbnailProject.value = project
         _selectedElementId.value = project.elements.firstOrNull()?.id
+        resetEditHistory(project)
         refreshPreview()
     }
 

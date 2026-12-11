@@ -206,12 +206,20 @@ enum class ThumbnailShapeType(val label: String) {
 }
 
 @Serializable
+enum class ThumbnailTextAlignment(val label: String) {
+    START("Left"),
+    CENTER("Center"),
+    END("Right")
+}
+
+@Serializable
 sealed interface ThumbnailElement {
     val id: String
     val normX: Float
     val normY: Float
     val rotationDegrees: Float
     val opacity: Float
+    val visible: Boolean
 
     @Serializable
     data class TextElement(
@@ -224,9 +232,18 @@ sealed interface ThumbnailElement {
         val outlineColorHex: Long = 0xFF000000,
         val outlineWidthPx: Float = 10f,
         val shadowEnabled: Boolean = true,
+        val backgroundEnabled: Boolean = false,
+        val backgroundColorHex: Long = 0xCC111827,
+        val backgroundCornerRadiusPx: Float = 24f,
+        val backgroundPaddingPx: Float = 16f,
         val font: TextFontOption = TextFontOption.BEBAS_NEUE,
+        val textAlignment: ThumbnailTextAlignment = ThumbnailTextAlignment.CENTER,
+        val letterSpacing: Float = 0f,
+        val lineSpacingMultiplier: Float = 1f,
+        val lineSpacingExtraPx: Float = 0f,
         override val rotationDegrees: Float = 0f,
-        override val opacity: Float = 1f
+        override val opacity: Float = 1f,
+        override val visible: Boolean = true
     ) : ThumbnailElement
 
     @Serializable
@@ -241,7 +258,8 @@ sealed interface ThumbnailElement {
         val borderColorHex: Long = 0xFFFFFFFF,
         val borderWidthPx: Float = 4f,
         override val rotationDegrees: Float = 0f,
-        override val opacity: Float = 0.92f
+        override val opacity: Float = 0.92f,
+        override val visible: Boolean = true
     ) : ThumbnailElement
 
     @Serializable
@@ -252,8 +270,41 @@ sealed interface ThumbnailElement {
         override val normY: Float = 0.22f,
         val sizePx: Float = 128f,
         override val rotationDegrees: Float = 0f,
-        override val opacity: Float = 1f
+        override val opacity: Float = 1f,
+        override val visible: Boolean = true
     ) : ThumbnailElement
+}
+
+@Serializable
+data class ThumbnailBrushPoint(
+    val x: Float,
+    val y: Float
+) {
+    fun clamped(): ThumbnailBrushPoint = copy(
+        x = x.coerceIn(0f, 1f),
+        y = y.coerceIn(0f, 1f)
+    )
+}
+
+@Serializable
+data class ThumbnailBrushStroke(
+    val id: String = UUID.randomUUID().toString(),
+    val points: List<ThumbnailBrushPoint>,
+    val colorHex: Long = 0xFFFF3B30,
+    val widthFraction: Float = 0.012f,
+    val isEraser: Boolean = false
+)
+
+@Serializable
+data class ThumbnailMaskStroke(
+    val id: String = UUID.randomUUID().toString(),
+    val points: List<ThumbnailBrushPoint>,
+    val widthFraction: Float = 0.035f
+) {
+    fun normalized(): ThumbnailMaskStroke = copy(
+        points = points.map { it.clamped() },
+        widthFraction = widthFraction.coerceIn(0.002f, 0.12f)
+    )
 }
 
 @Serializable
@@ -263,6 +314,10 @@ data class ThumbnailProject(
     val title: String = "YouTube Thumbnail",
     val backgroundUriString: String? = null,
     val backgroundFrameTimeMs: Long = 0L,
+    val backgroundRotationDegrees: Float = 0f,
+    val backgroundZoom: Float = 1f,
+    val backgroundOffsetX: Float = 0f,
+    val backgroundOffsetY: Float = 0f,
     val backgroundIsVideo: Boolean = false,
     val backgroundFilter: FilterPreset = FilterPreset.CINEMATIC,
     val brightness: Float = 0f,
@@ -272,6 +327,8 @@ data class ThumbnailProject(
         ThumbnailElement.ShapeElement(),
         ThumbnailElement.TextElement()
     ),
+    val brushStrokes: List<ThumbnailBrushStroke> = emptyList(),
+    val backgroundMaskStrokes: List<ThumbnailMaskStroke> = emptyList(),
     val exportedImagePath: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
