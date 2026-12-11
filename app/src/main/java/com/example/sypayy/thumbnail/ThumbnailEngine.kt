@@ -9,6 +9,8 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
@@ -21,6 +23,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import com.example.sypayy.domain.FilterPreset
 import com.example.sypayy.domain.ThumbnailElement
+import com.example.sypayy.domain.ThumbnailBrushStroke
 import com.example.sypayy.domain.ThumbnailProject
 import com.example.sypayy.domain.ThumbnailShapeType
 import com.example.sypayy.text.OverlayBitmapRenderer
@@ -117,6 +120,18 @@ class ThumbnailEngine(private val context: Context) {
         }
         canvas.drawRect(0f, 0f, THUMBNAIL_WIDTH.toFloat(), THUMBNAIL_HEIGHT.toFloat(), vignettePaint)
 
+        // Draw brush strokes on an isolated transparent layer so the eraser
+        // removes paint marks without cutting holes through the photo itself.
+        if (project.brushStrokes.isNotEmpty()) {
+            val paintLayer = Bitmap.createBitmap(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, Bitmap.Config.ARGB_8888)
+            val paintCanvas = Canvas(paintLayer)
+            project.brushStrokes.forEach { stroke ->
+                drawBrushStroke(paintCanvas, stroke)
+            }
+            canvas.drawBitmap(paintLayer, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG))
+            paintLayer.recycle()
+        }
+
         // 2. Render Elements in Layer Order
         for (el in project.elements) {
             if (!el.visible) continue
@@ -211,6 +226,38 @@ class ThumbnailEngine(private val context: Context) {
             )
         )
         return cm
+    }
+
+    private fun drawBrushStroke(canvas: Canvas, stroke: ThumbnailBrushStroke) {
+        if (stroke.points.isEmpty()) return
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = (stroke.widthFraction.coerceIn(0.002f, 0.12f) * THUMBNAIL_WIDTH)
+                .coerceAtLeast(2f)
+            if (stroke.isEraser) {
+                color = Color.TRANSPARENT
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+            } else {
+                color = stroke.colorHex.toInt()
+            }
+        }
+        val path = Path()
+        val first = stroke.points.first().clamped()
+        path.moveTo(first.x * THUMBNAIL_WIDTH, first.y * THUMBNAIL_HEIGHT)
+        if (stroke.points.size == 1) {
+            val radius = paint.strokeWidth / 2f
+            canvas.drawCircle(first.x * THUMBNAIL_WIDTH, first.y * THUMBNAIL_HEIGHT, radius, Paint(paint).apply {
+                style = Paint.Style.FILL
+            })
+        } else {
+            stroke.points.drop(1).forEach { point ->
+                val p = point.clamped()
+                path.lineTo(p.x * THUMBNAIL_WIDTH, p.y * THUMBNAIL_HEIGHT)
+            }
+            canvas.drawPath(path, paint)
+        }
     }
 
     private fun drawShape(canvas: Canvas, el: ThumbnailElement.ShapeElement) {
