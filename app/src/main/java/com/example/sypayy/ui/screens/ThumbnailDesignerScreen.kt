@@ -108,6 +108,8 @@ fun ThumbnailDesignerScreen(
     val isBusy by thumbnailViewModel.isBusy.collectAsStateWithLifecycle()
     val status by thumbnailViewModel.statusMessage.collectAsStateWithLifecycle()
     val lastFile by thumbnailViewModel.lastExportedFile.collectAsStateWithLifecycle()
+    val canUndo by thumbnailViewModel.canUndo.collectAsStateWithLifecycle()
+    val canRedo by thumbnailViewModel.canRedo.collectAsStateWithLifecycle()
 
     var aiBgPrompt by remember { mutableStateOf("Vibrant dramatic mountain sunrise sky, ultra crisp") }
     var selectedClipIndex by remember { mutableStateOf(0) }
@@ -185,6 +187,28 @@ fun ThumbnailDesignerScreen(
                             contentScale = ContentScale.Crop
                         )
                     } ?: Text("Rendering 1280×720 preview...", color = StudioCyan)
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = thumbnailViewModel::undo,
+                        enabled = canUndo,
+                        modifier = Modifier.weight(1f).testTag("thumbnail_undo_button")
+                    ) {
+                        Text("↶ Undo")
+                    }
+                    OutlinedButton(
+                        onClick = thumbnailViewModel::redo,
+                        enabled = canRedo,
+                        modifier = Modifier.weight(1f).testTag("thumbnail_redo_button")
+                    ) {
+                        Text("Redo ↷")
+                    }
                 }
             }
 
