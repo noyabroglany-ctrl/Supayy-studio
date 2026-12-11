@@ -413,6 +413,29 @@ class ThumbnailEngine(private val context: Context) {
         canvas.rotate(el.rotationDegrees)
         canvas.translate(-maxW / 2f, -layout.height / 2f)
 
+        if (el.backgroundEnabled) {
+            val lineLeft = (0 until layout.lineCount).minOfOrNull { layout.getLineLeft(it) } ?: 0f
+            val lineRight = (0 until layout.lineCount).maxOfOrNull { layout.getLineRight(it) } ?: 0f
+            val padding = el.backgroundPaddingPx.coerceIn(0f, 64f)
+            val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = el.backgroundColorHex.toInt()
+                alpha = (Color.alpha(el.backgroundColorHex.toInt()) * el.opacity).toInt().coerceIn(0, 255)
+                style = Paint.Style.FILL
+            }
+            val backgroundRect = RectF(
+                lineLeft - padding,
+                -padding,
+                lineRight + padding,
+                layout.height + padding
+            )
+            canvas.drawRoundRect(
+                backgroundRect,
+                el.backgroundCornerRadiusPx.coerceIn(0f, 96f),
+                el.backgroundCornerRadiusPx.coerceIn(0f, 96f),
+                backgroundPaint
+            )
+        }
+
         if (el.outlineWidthPx > 0f) {
             val strokePaint = TextPaint(fillPaint).apply {
                 style = Paint.Style.STROKE
