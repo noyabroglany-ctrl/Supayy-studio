@@ -621,6 +621,33 @@ class ThumbnailViewModel(private val container: StudioContainer) : ViewModel() {
         )
     }
 
+    fun rotateBackground(degrees: Float) {
+        val current = _thumbnailProject.value
+        updateProject(current.copy(backgroundRotationDegrees = (current.backgroundRotationDegrees + degrees) % 360f))
+    }
+
+    fun setBackgroundCrop(zoom: Float, offsetX: Float, offsetY: Float) {
+        updateProject(
+            _thumbnailProject.value.copy(
+                backgroundZoom = zoom.coerceIn(1f, 3f),
+                backgroundOffsetX = offsetX.coerceIn(-0.5f, 0.5f),
+                backgroundOffsetY = offsetY.coerceIn(-0.5f, 0.5f)
+            )
+        )
+    }
+
+    fun resetBackgroundTransform() {
+        val current = _thumbnailProject.value
+        updateProject(
+            current.copy(
+                backgroundRotationDegrees = 0f,
+                backgroundZoom = 1f,
+                backgroundOffsetX = 0f,
+                backgroundOffsetY = 0f
+            )
+        )
+    }
+
     fun generateAiBackground(prompt: String) {
         val prefs = preferences.value
         if (!prefs.aiAssistantEnabled || prefs.preferOfflineAi || !prefs.cloudPrivacyNoticeAccepted) {
